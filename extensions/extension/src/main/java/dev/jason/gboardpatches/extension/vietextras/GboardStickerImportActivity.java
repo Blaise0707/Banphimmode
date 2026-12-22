@@ -78,6 +78,10 @@ public final class GboardStickerImportActivity extends Activity {
 
     private void importAll(Set<Uri> uris) {
         Context app = getApplicationContext();
+        if (uris.size() > 5) {
+            Toast.makeText(app, "Đang thêm " + uris.size() + " ảnh, đợi chút",
+                    Toast.LENGTH_SHORT).show();
+        }
         // Finish only afterwards: the read grants last as long as this activity.
         new Thread(() -> {
             int added = 0;
@@ -92,10 +96,13 @@ public final class GboardStickerImportActivity extends Activity {
                 }
             }
             int count = added;
-            int failed = uris.size() - added;
+            int skipped = Math.max(0, uris.size() - MAX_IMAGES);
+            int failed = uris.size() - skipped - added;
             runOnUiThread(() -> {
                 String message = "Đã thêm " + count + " sticker"
-                        + (failed > 0 ? ", lỗi " + failed + " ảnh" : "");
+                        + (failed > 0 ? ", lỗi " + failed + " ảnh" : "")
+                        + (skipped > 0 ? ". Mỗi lần tối đa " + MAX_IMAGES + ", còn "
+                                + skipped + " ảnh chưa thêm" : "");
                 Toast.makeText(app, message, Toast.LENGTH_SHORT).show();
                 finish();
             });

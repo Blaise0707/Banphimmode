@@ -74,6 +74,8 @@ internal val gboardVietExtrasKeyboardPatch = bytecodePatch(
             .methodOrThrow("onFinishInflate", emptyList(), "V")
             .applyInflateDelegate()
         GboardEditingAccessPointsTargets.startView.resolve(this).applyInputViewStartedDelegate()
+        GboardEditingAccessPointsTargets.resetMethods.single { it.name == "onWindowHidden" }
+            .resolve(this).applyWindowHiddenDelegate()
     }
 }
 
@@ -159,6 +161,12 @@ internal fun MutableMethod.applyInflateDelegate() {
 
 internal fun MutableMethod.applyInputViewStartedDelegate() {
     val call = RuntimeCallId.VIET_EXTRAS_RUNTIME_ON_INPUT_VIEW_STARTED
+    if (calls(call)) return
+    addInstructions(0, RuntimeCallEmitter.invoke(call, "p0 .. p2"))
+}
+
+internal fun MutableMethod.applyWindowHiddenDelegate() {
+    val call = RuntimeCallId.VIET_EXTRAS_RUNTIME_ON_WINDOW_HIDDEN
     if (calls(call)) return
     addInstructions(0, RuntimeCallEmitter.invoke(call, "p0 .. p0"))
 }
@@ -385,6 +393,11 @@ internal fun applyStickerComponents(document: Document) {
     activity.setManifestAndroidAttribute("label", "Thêm sticker")
     activity.setManifestAndroidAttribute("theme", "@android:style/Theme.Translucent.NoTitleBar")
     activity.setManifestAndroidAttribute("excludeFromRecents", "true")
+    // Turning the phone while pictures are added must not start this screen anew.
+    activity.setManifestAndroidAttribute(
+        "configChanges",
+        "orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode",
+    )
     listOf("android.intent.action.SEND", "android.intent.action.SEND_MULTIPLE").forEach { action ->
         ensureManifestIntentFilter(document, activity, action, "android.intent.category.DEFAULT")
     }

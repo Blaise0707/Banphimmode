@@ -6,13 +6,20 @@ import android.widget.TextView;
 
 import java.lang.reflect.Field;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Finds where the letters a-z are on Gboard's key area. How a key's letter is found follows
  * GinType's MultiGlide (github.com/srwi/GinType, GPLv3).
  */
 final class KeyLayoutReader {
+    private static final int OTHER = 0;
+    private static final int KEY = 1;
+    private static final int LIST = 2;
+    /** Views are looked at very often, and class names are slow to get. */
+    private static final Map<Class<?>, Integer> KINDS = new HashMap<>();
     private static Field keyDefinition;
     private static List<Field> labelLists;
 
@@ -29,21 +36,38 @@ final class KeyLayoutReader {
         return countKeys(keyboard) < 0;
     }
 
-    /** Far below zero if there is a list. */
-    private static int countKeys(View view) {
-        if (view.getVisibility() != View.VISIBLE) return 0;
-        for (Class<?> c = view.getClass(); c != null && c != View.class; c = c.getSuperclass()) {
+    private static int kind(Class<?> type) {
+        Integer known = KINDS.get(type);
+        if (known != null) return known;
+        int kind = OTHER;
+        for (Class<?> c = type; c != null && c != View.class && kind == OTHER;
+                c = c.getSuperclass()) {
             String name = c.getSimpleName();
             if (name.equals("RecyclerView") || name.equals("ViewPager")
                     || name.equals("ViewPager2")) {
-                return -1000;
+                kind = LIST;
+            } else if (name.equals("SoftKeyView")) {
+                kind = KEY;
             }
-            if (name.equals("SoftKeyView")) return view.getWidth() > 0 ? 1 : 0;
         }
+        KINDS.put(type, kind);
+        return kind;
+    }
+
+    /** Far below zero if there is a list. */
+    private static int countKeys(View view) {
+        if (view.getVisibility() != View.VISIBLE) return 0;
+        int kind = kind(view.getClass());
+        if (kind == LIST) return -1000;
+        if (kind == KEY) return view.getWidth() > 0 ? 1 : 0;
         int count = 0;
         if (view instanceof ViewGroup) {
             ViewGroup group = (ViewGroup) view;
-            for (int i = 0; i < group.getChildCount(); i++) count += countKeys(group.getChildAt(i));
+            for (int i = 0; i < group.getChildCount(); i++) {
+                int found = countKeys(group.getChildAt(i));
+                if (found < 0) return found;
+                count += found;
+            }
         }
         return count;
     }
@@ -69,11 +93,12 @@ final class KeyLayoutReader {
             if (child.getVisibility() != View.VISIBLE) continue;
             float x = left + child.getX() - group.getScrollX();
             float y = top + child.getY() - group.getScrollY();
-            if (child.getClass().getName().endsWith("SoftKeyView")) {
+            if (kind(child.getClass()) == KEY) {
                 if (!layout.vietnamese) layout.vietnamese = saysVietnamese(child);
-                int letter = letter(child) - 'a';
+                int letter = Character.toLowerCase(letter(child)) - 'a';
                 if (letter < 0 || letter > 25 || seen[letter] || child.getWidth() <= 0) continue;
                 seen[letter] = true;
+                if (layout.key == null) layout.key = child;
                 layout.x[letter] = x + child.getWidth() / 2f;
                 layout.y[letter] = y + child.getHeight() / 2f;
                 layout.keyWidth += child.getWidth();
@@ -98,6 +123,22 @@ final class KeyLayoutReader {
         return false;
     }
 
+    /** 1 if the key shows a capital now, -1 if a small letter, 0 if there is no telling. */
+    static int shownCase(Object key) {
+        if (!(key instanceof View)) return 0;
+        char letter = 0;
+        if (key instanceof ViewGroup) letter = fromText((ViewGroup) key);
+        if (letter == 0) {
+            try {
+                letter = fromDefinition((View) key);
+            } catch (ReflectiveOperationException | RuntimeException ignored) {
+                return 0;
+            }
+        }
+        return letter == 0 ? 0 : Character.isUpperCase(letter) ? 1 : -1;
+    }
+
+    /** As it is on the key, so large or small. */
     private static char letter(View key) {
         try {
             char found = fromDefinition(key);
@@ -106,16 +147,21 @@ final class KeyLayoutReader {
             // Fall through to what is on screen.
         }
         if (key instanceof ViewGroup) {
-            ViewGroup group = (ViewGroup) key;
-            for (int i = 0; i < group.getChildCount(); i++) {
-                View child = group.getChildAt(i);
-                if (child instanceof TextView && child.getVisibility() == View.VISIBLE) {
-                    char found = single(((TextView) child).getText());
-                    if (found != 0) return found;
-                }
-            }
+            char found = fromText((ViewGroup) key);
+            if (found != 0) return found;
         }
         return single(key.getContentDescription());
+    }
+
+    private static char fromText(ViewGroup key) {
+        for (int i = 0; i < key.getChildCount(); i++) {
+            View child = key.getChildAt(i);
+            if (child instanceof TextView && child.getVisibility() == View.VISIBLE) {
+                char found = single(((TextView) child).getText());
+                if (found != 0) return found;
+            }
+        }
+        return 0;
     }
 
     private static char fromDefinition(View key) throws ReflectiveOperationException {
@@ -157,7 +203,7 @@ final class KeyLayoutReader {
 
     private static char single(CharSequence text) {
         if (text == null || text.length() != 1) return 0;
-        char c = Character.toLowerCase(text.charAt(0));
-        return c >= 'a' && c <= 'z' ? c : 0;
+        char c = text.charAt(0);
+        return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' ? c : 0;
     }
 }

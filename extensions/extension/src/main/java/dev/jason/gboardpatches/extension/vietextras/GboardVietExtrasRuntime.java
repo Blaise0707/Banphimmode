@@ -24,17 +24,23 @@ public final class GboardVietExtrasRuntime {
     }
 
     /** Start of the keyboard service's onStartInputView(). */
-    public static void onInputViewStarted(Object service) {
+    public static void onInputViewStarted(Object service, Object info, boolean restarting) {
         try {
             if (service instanceof InputMethodService) {
                 StickerAccessPoint.remember((InputMethodService) service);
-                KeyboardHost.watch((InputMethodService) service);
-                if (KeyboardHost.has((InputMethodService) service, ExtrasSettings.FEATURE_SWIPE)) {
-                    TelexSwipe.preload();
-                }
+                KeyboardHost.inputStarted((InputMethodService) service, restarting);
             }
         } catch (Throwable t) {
             Log.e(KeyboardHost.TAG, "onInputViewStarted failed", t);
+        }
+    }
+
+    /** Start of the keyboard service's onWindowHidden(). */
+    public static void onWindowHidden(Object service) {
+        try {
+            KeyboardHost.windowHidden();
+        } catch (Throwable t) {
+            Log.e(KeyboardHost.TAG, "onWindowHidden failed", t);
         }
     }
 
@@ -43,7 +49,7 @@ public final class GboardVietExtrasRuntime {
         try {
             return view instanceof View ? PanelHeight.limit((View) view, height) : height;
         } catch (Throwable t) {
-            Log.e(KeyboardHost.TAG, "limitKeyboardHeight failed", t);
+            Diagnostics.error("limitKeyboardHeight", t);
             return height;
         }
     }
@@ -55,11 +61,12 @@ public final class GboardVietExtrasRuntime {
                 if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
                     KeyboardHost.watch((View) view);
                 }
+                if (!KeyboardHost.isUnlocked()) return event;
                 if (EmojiBar.onTouch((View) view, event)) return null;
                 return TelexSwipe.filter((View) view, event);
             }
         } catch (Throwable t) {
-            Log.e(KeyboardHost.TAG, "filterTouch failed", t);
+            Diagnostics.error("filterTouch", t);
             TelexSwipe.reset();
         }
         return event;
@@ -70,7 +77,7 @@ public final class GboardVietExtrasRuntime {
         try {
             return StickerAccessPoint.replace(controller, descriptor);
         } catch (Throwable t) {
-            Log.e(KeyboardHost.TAG, "replaceAccessPoint failed", t);
+            Diagnostics.error("replaceAccessPoint", t);
             return descriptor;
         }
     }

@@ -6,6 +6,9 @@ import android.graphics.Color;
 import android.graphics.Rect;
 import android.inputmethodservice.InputMethodService;
 import android.os.Build;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.Process;
 import android.util.Log;
 import android.view.PixelCopy;
 import android.view.View;
@@ -24,11 +27,16 @@ final class KeyboardTheme {
     private static final int HEIGHT = 90;
     private static KeyboardTheme sampled;
     private static boolean sampledDark;
+    private static Handler worker;
+    /** Pictures in a row that did not look like a plain keyboard, maybe only because it moved. */
+    private static int unclear;
 
     final int background;
     final int key;
     final int text;
     final int accent;
+    /** False if the background is a picture. */
+    boolean plain = true;
 
     private KeyboardTheme(int background, int key, int text, int accent) {
         this.background = background;
@@ -68,7 +76,7 @@ final class KeyboardTheme {
                 : new KeyboardTheme(0xFFE8EAED, 0xFFFFFFFF, 0xFF202124, 0xFF1A73E8);
     }
 
-    /** Takes a small picture of the keys, off the main thread's back. */
+    /** Takes a small picture of the keys and looks at it on another thread. */
     static void sample(View keys, InputMethodService service, KeyboardHost.Frame frame) {
         Window window = service.getWindow() == null ? null : service.getWindow().getWindow();
         if (window == null || !KeyboardHost.isKeyArea(keys)) return;
@@ -76,21 +84,39 @@ final class KeyboardTheme {
         Bitmap bitmap = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888);
         Rect area = new Rect(frame.x, frame.keysTop, frame.x + frame.width, frame.bottom);
         try {
-            PixelCopy.request(window, area, bitmap, result -> {
+            if (worker == null) {
+                HandlerThread thread =
+                        new HandlerThread("viet-colors", Process.THREAD_PRIORITY_BACKGROUND);
+                thread.start();
+                worker = new Handler(thread.getLooper());
+            }
+            boolean dark = KeyboardHost.isDark(context);
+            KeyboardTheme fallback = fallback(context, dark);
+            PixelCopy.request(window, area, bitmap, result -> KeyboardHost.attempt("colors", () -> {
                 if (result != PixelCopy.SUCCESS) return;
                 int[] pixels = new int[WIDTH * HEIGHT];
                 bitmap.getPixels(pixels, 0, WIDTH, 0, 0, WIDTH, HEIGHT);
-                boolean dark = KeyboardHost.isDark(context);
-                KeyboardTheme theme = analyze(pixels, WIDTH, HEIGHT, fallback(context, dark).accent);
-                if (theme != null) {
-                    sampled = theme;
-                    sampledDark = dark;
-                    save(context, theme, dark);
-                }
-            }, KeyboardHost.MAIN);
+                KeyboardTheme theme = analyze(pixels, WIDTH, HEIGHT, fallback.accent);
+                KeyboardHost.MAIN.post(() -> KeyboardHost.attempt("colors",
+                        () -> use(context, theme, fallback, dark)));
+            }), worker);
         } catch (RuntimeException e) {
             Log.w(KeyboardHost.TAG, "Keyboard colors unavailable", e);
         }
+    }
+
+    private static void use(Context context, KeyboardTheme theme, KeyboardTheme fallback,
+            boolean dark) {
+        if (theme != null && theme.plain) {
+            unclear = 0;
+        } else if (++unclear < 3 && sampled != null && sampledDark == dark) {
+            return; // Known colors are better than those of one odd picture.
+        }
+        KeyboardTheme next = theme == null ? fallback : theme;
+        if (next.sameAs(sampled) && sampledDark == dark) return;
+        sampled = next;
+        sampledDark = dark;
+        if (theme != null) save(context, theme, dark);
     }
 
     private static void save(Context context, KeyboardTheme theme, boolean dark) {
@@ -114,7 +140,12 @@ final class KeyboardTheme {
         }
     }
 
-    /** Null if the keyboard is see-through or has no plain background. */
+    private boolean sameAs(KeyboardTheme other) {
+        return other != null && background == other.background && key == other.key
+                && text == other.text && accent == other.accent;
+    }
+
+    /** Null if the keyboard is see-through. */
     static KeyboardTheme analyze(int[] pixels, int width, int height, int fallbackAccent) {
         Map<Integer, Integer> edge = new HashMap<>();
         Map<Integer, Integer> all = new HashMap<>();
@@ -128,7 +159,15 @@ final class KeyboardTheme {
             }
         }
         int background = mostFrequent(edge, 0);
-        if (edge.get(background) < height / 3) return null;
+        if (edge.get(background) < height / 3) {
+            // A picture as theme: its average, and keys that stand out a little.
+            background = average(edge);
+            int text = luminance(background) < 0.5f ? 0xFFECE6E2 : 0xFF1F1B18;
+            KeyboardTheme picture = new KeyboardTheme(background,
+                    blend(background, text, 0.12f), text, fallbackAccent);
+            picture.plain = false;
+            return picture;
+        }
 
         Map<Integer, Integer> keys = new HashMap<>();
         Map<Integer, Integer> colorful = new HashMap<>();
@@ -148,6 +187,22 @@ final class KeyboardTheme {
         int accent = colorful.isEmpty() ? 0 : mostFrequent(colorful, 0);
         if (colorful.isEmpty() || colorful.get(accent) < 12) accent = fallbackAccent;
         return new KeyboardTheme(background, key, text, accent);
+    }
+
+    private static int average(Map<Integer, Integer> counts) {
+        long r = 0;
+        long g = 0;
+        long b = 0;
+        long total = 0;
+        for (Map.Entry<Integer, Integer> entry : counts.entrySet()) {
+            int color = entry.getKey();
+            int count = entry.getValue();
+            r += (long) (color >> 16 & 255) * count;
+            g += (long) (color >> 8 & 255) * count;
+            b += (long) (color & 255) * count;
+            total += count;
+        }
+        return 0xFF000000 | (int) (r / total) << 16 | (int) (g / total) << 8 | (int) (b / total);
     }
 
     private static int mostFrequent(Map<Integer, Integer> counts, int fallback) {

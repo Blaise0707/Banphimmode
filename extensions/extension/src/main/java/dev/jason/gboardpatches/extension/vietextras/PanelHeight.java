@@ -58,7 +58,7 @@ final class PanelHeight {
 
     /** Where Gboard calculates how high a key area should be: no higher than the letters. */
     static int limit(View view, int height) {
-        if (Looper.myLooper() != Looper.getMainLooper()) return height;
+        if (Looper.myLooper() != Looper.getMainLooper() || !KeyboardHost.isUnlocked()) return height;
         if (height < KeyboardHost.dp(view, 130)) return height;
         TARGETS.put(view, height);
         Context context = view.getContext();
@@ -88,6 +88,13 @@ final class PanelHeight {
         int top = KeyboardHost.keyboardTop(view);
         if (top < 0) return false;
         int excess = letters.top - top;
+        if (panel != null && !panel.changes.isEmpty() && panel.fineLetters != letters.height()
+                && panel.attempts == 0 && excess < -KeyboardHost.dp(view, 12)) {
+            // The letters have become higher, so start again from Gboard's own sizes.
+            restore(panel);
+            panel.fineLetters = letters.height();
+            return true;
+        }
         if (excess <= KeyboardHost.dp(view, 6)) {
             if (panel == null) PANELS.put(view, panel = new Panel());
             if (panel.attempts > 0) Diagnostics.panel(view, "fits after " + panel.attempts);

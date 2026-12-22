@@ -60,16 +60,12 @@ final class StickerPanel {
         if (anchor != null && KeyboardHost.isKeyArea(anchor)) {
             showPanel(anchor);
         } else if (waited < 400) {
-            MAIN.postDelayed(() -> {
-                try {
-                    openSoon(waited + 50);
-                } catch (Throwable t) {
-                    Log.e(TAG, "openSoon failed", t);
-                }
-            }, 50);
+            MAIN.postDelayed(() -> KeyboardHost.attempt("sticker panel",
+                    () -> openSoon(waited + 50)), 50);
         } else {
             InputMethodService service = KeyboardHost.lastService();
-            if (service != null && service.getWindow() != null && service.getWindow().getWindow() != null) {
+            if (service != null && service.getWindow() != null
+                    && service.getWindow().getWindow() != null) {
                 showPanel(service.getWindow().getWindow().getDecorView());
             }
         }
@@ -132,15 +128,17 @@ final class StickerPanel {
 
         StickerGrid adapter = new StickerGrid(context, cell, dp(anchor, 8), theme);
         grid.setAdapter(adapter);
-        grid.setOnItemClickListener((parent, v, position, id) -> send(adapter.getItem(position)));
+        grid.setOnItemClickListener((parent, v, position, id) ->
+                KeyboardHost.attempt("send", () -> send(adapter.getItem(position))));
         grid.setOnItemLongClickListener((parent, v, position, id) -> {
             open(context, new Intent(context, GboardStickerManagerActivity.class)
                     .putExtra(GboardStickerManagerActivity.EXTRA_SELECT, adapter.getItem(position)));
             return true;
         });
 
-        panel = popup(body, frame.width, frame.height());
-        panel.showAtLocation(anchor, Gravity.TOP | Gravity.LEFT, frame.x, frame.top);
+        PopupWindow popup = popup(body, frame.width, frame.height());
+        popup.showAtLocation(anchor, Gravity.TOP | Gravity.LEFT, frame.x, frame.top);
+        panel = popup;
     }
 
     /** Same height, icon size and colors as Gboard's toolbar. */
@@ -173,7 +171,8 @@ final class StickerPanel {
                     PanelIcons.glyph(PanelIcons.STICKER, theme.text, glyph),
                     Color.TRANSPARENT, pressed, "Sticker của Google", v -> {
                         closePanel();
-                        StickerAccessPoint.openGoogleStickers();
+                        KeyboardHost.attempt("Google stickers",
+                                StickerAccessPoint::openGoogleStickers);
                     }), spaced);
         }
         row.addView(PanelIcons.button(context, PanelIcons.glyph(PanelIcons.TUNE, theme.text, glyph),
@@ -215,10 +214,11 @@ final class StickerPanel {
             toast(service, "Ô chat này không nhận ảnh từ bàn phím");
             return;
         }
+        boolean outlined = StickerStore.outlined(service, id);
         WORKER.execute(() -> {
             Exception failure = null;
             try {
-                StickerStore.prepare(service, id, variant);
+                StickerStore.prepare(service, id, variant, outlined);
             } catch (Exception e) {
                 failure = e;
             }
@@ -226,9 +226,11 @@ final class StickerPanel {
             MAIN.post(() -> {
                 try {
                     // Never drop the sticker into a chat the user switched to in the meantime.
-                    if (service.getCurrentInputEditorInfo() != target) return;
+                    if (!KeyboardHost.sameField(service.getCurrentInputEditorInfo(), target)) {
+                        return;
+                    }
                     if (error != null) throw error;
-                    commit(service, id, variant);
+                    commit(service, id, variant, outlined);
                 } catch (Exception e) {
                     Log.e(TAG, "send failed as " + variant.mime, e);
                     toast(service, "Gửi sticker lỗi");
@@ -237,10 +239,11 @@ final class StickerPanel {
         });
     }
 
-    private static void commit(InputMethodService service, String id, StickerStore.Variant variant) {
+    private static void commit(InputMethodService service, String id, StickerStore.Variant variant,
+            boolean outlined) {
         InputConnection connection = service.getCurrentInputConnection();
         InputContentInfo content = new InputContentInfo(
-                GboardStickerProvider.uri(service, id, variant),
+                GboardStickerProvider.uri(service, id, variant, outlined),
                 new ClipDescription("Sticker", new String[]{variant.mime}));
         boolean accepted = connection != null && connection.commitContent(
                 content, InputConnection.INPUT_CONTENT_GRANT_READ_URI_PERMISSION, null);

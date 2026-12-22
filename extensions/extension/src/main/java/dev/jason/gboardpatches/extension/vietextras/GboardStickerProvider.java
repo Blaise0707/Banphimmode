@@ -15,27 +15,35 @@ import java.util.List;
 
 /** Read-only access to one sticker at a time, through the grant that commitContent hands out. */
 public final class GboardStickerProvider extends ContentProvider {
+    private static final String OUTLINED = ".o";
 
-    static Uri uri(Context context, String id, StickerStore.Variant variant) {
+    /** Another picture gets another address, since chat apps remember pictures by it. */
+    static Uri uri(Context context, String id, StickerStore.Variant variant, boolean outlined) {
         return new Uri.Builder()
                 .scheme("content")
                 .authority(context.getPackageName() + StickerStore.AUTHORITY_SUFFIX)
                 .appendPath(variant.path)
-                .appendPath(id)
+                .appendPath(id + (outlined ? OUTLINED : ""))
                 .build();
     }
 
     private static StickerStore.Variant variant(Uri uri) {
         List<String> segments = uri.getPathSegments();
-        if (segments.size() != 2 || !StickerStore.isValidId(segments.get(1))) return null;
+        if (segments.size() != 2 || !StickerStore.isValidId(id(segments.get(1)))) return null;
         return StickerStore.Variant.fromPath(segments.get(0));
+    }
+
+    private static String id(String name) {
+        return name.endsWith(OUTLINED)
+                ? name.substring(0, name.length() - OUTLINED.length()) : name;
     }
 
     private File file(Uri uri) {
         StickerStore.Variant variant = variant(uri);
         Context context = getContext();
         if (variant == null || context == null) return null;
-        File file = StickerStore.file(context, uri.getPathSegments().get(1), variant);
+        String name = uri.getPathSegments().get(1);
+        File file = StickerStore.file(context, id(name), variant, name.endsWith(OUTLINED));
         return file.isFile() ? file : null;
     }
 

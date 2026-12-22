@@ -101,8 +101,9 @@ public final class StickerAccessPoint {
                 if (descriptor == ours) return;
                 if (isStickerButton(binding.token(descriptor))) stock = descriptor;
             }
-            ours = stock != null ? buildFor(controller, context, stock)
-                    : build(controller, context, TOKEN, "Sticker", 0);
+            // Gboard adds its button later if the field takes stickers, and replace() sees that.
+            if (stock == null) return;
+            ours = buildFor(controller, context, stock);
             method(controller.getClass(), "g", void.class, false, ours.getClass(), boolean.class)
                     .invoke(controller, ours, false);
         } catch (Throwable t) {
@@ -132,13 +133,8 @@ public final class StickerAccessPoint {
         if (iconResId == 0) field(builderClass, "c", Icon.class).set(builder, icon(context));
         field(builderClass, "d", String.class).set(builder, label);
         method(builderClass, "q", void.class, false, Runnable.class).invoke(builder,
-                (Runnable) () -> KeyboardHost.MAIN.post(() -> {
-                    try {
-                        StickerPanel.openSoon();
-                    } catch (Throwable t) {
-                        Log.e(KeyboardHost.TAG, "sticker button failed", t);
-                    }
-                }));
+                (Runnable) () -> KeyboardHost.MAIN.post(() ->
+                        KeyboardHost.attempt("sticker button", StickerPanel::openSoon)));
         return method(builderClass, "a", descriptor, false).invoke(builder);
     }
 

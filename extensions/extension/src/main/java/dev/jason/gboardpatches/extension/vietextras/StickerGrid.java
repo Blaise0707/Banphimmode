@@ -2,7 +2,6 @@ package dev.jason.gboardpatches.extension.vietextras;
 
 import android.content.Context;
 import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
 import android.util.LruCache;
 import android.view.View;
 import android.view.ViewGroup;
@@ -22,7 +21,7 @@ import java.util.concurrent.Executors;
 final class StickerGrid extends BaseAdapter {
     private static final ExecutorService WORKERS = Executors.newFixedThreadPool(2);
     private static final LruCache<String, Bitmap> THUMBNAILS =
-            new LruCache<String, Bitmap>(32 * 1024 * 1024) {
+            new LruCache<String, Bitmap>(20 * 1024 * 1024) {
                 @Override
                 protected int sizeOf(String id, Bitmap bitmap) {
                     return bitmap.getAllocationByteCount();
@@ -36,6 +35,8 @@ final class StickerGrid extends BaseAdapter {
     private final int padding;
     private final KeyboardTheme theme;
     private List<String> ids = new ArrayList<>();
+    /** The same sticker looks different with this on, so it is part of the cache keys. */
+    private boolean outlined;
 
     StickerGrid(Context context, int cell, int padding, KeyboardTheme theme) {
         this.context = context;
@@ -45,11 +46,16 @@ final class StickerGrid extends BaseAdapter {
         reload();
         // What the first swipe will reveal is ready before the finger gets there.
         for (String id : ids.subList(0, Math.min(ids.size(), 40))) {
-            if (THUMBNAILS.get(id) == null) load(id, null);
+            if (THUMBNAILS.get(key(id)) == null) load(id, key(id), null);
         }
     }
 
+    private String key(String id) {
+        return outlined ? id + "+" : id;
+    }
+
     void reload() {
+        outlined = ExtrasSettings.stickerOutline(context);
         ids = StickerStore.list(context);
         selected.retainAll(ids);
         notifyDataSetChanged();
@@ -84,33 +90,33 @@ final class StickerGrid extends BaseAdapter {
         Cell view = recycled instanceof Cell ? (Cell) recycled : new Cell();
         String id = ids.get(position);
         view.mark.setVisibility(selected.contains(id) ? View.VISIBLE : View.GONE);
-        if (id.equals(view.id) && view.image.getDrawable() != null) return view;
-        view.id = id;
+        String key = key(id);
+        if (key.equals(view.key) && view.image.getDrawable() != null) return view;
+        view.key = key;
         view.image.animate().cancel();
-        Bitmap cached = THUMBNAILS.get(id);
+        Bitmap cached = THUMBNAILS.get(key);
         view.image.setAlpha(cached == null ? 0f : 1f);
         view.image.setImageBitmap(cached);
-        if (cached == null) load(id, view);
+        if (cached == null) load(id, key, view);
         return view;
     }
 
-    private void load(String id, Cell view) {
+    private void load(String id, String key, Cell view) {
+        boolean edge = outlined;
         WORKERS.execute(() -> {
             // Scrolled past already.
-            if (view != null && !id.equals(view.id)) return;
-            Bitmap ready = THUMBNAILS.get(id);
+            if (view != null && !key.equals(view.key)) return;
+            Bitmap ready = THUMBNAILS.get(key);
             if (ready == null) {
-                BitmapFactory.Options options = new BitmapFactory.Options();
-                options.inSampleSize = 2;
-                ready = BitmapFactory.decodeFile(StickerStore.png(context, id).getPath(), options);
+                ready = StickerStore.thumbnail(context, id, edge);
                 if (ready == null) return;
                 ready.prepareToDraw();
-                THUMBNAILS.put(id, ready);
+                THUMBNAILS.put(key, ready);
             }
             if (view == null) return;
             Bitmap bitmap = ready;
             KeyboardHost.MAIN.post(() -> {
-                if (!id.equals(view.id)) return;
+                if (!key.equals(view.key)) return;
                 view.image.setImageBitmap(bitmap);
                 view.image.animate().alpha(1f).setDuration(120);
             });
@@ -120,7 +126,7 @@ final class StickerGrid extends BaseAdapter {
     private final class Cell extends FrameLayout {
         final ImageView image;
         final ImageView mark;
-        volatile String id;
+        volatile String key;
 
         Cell() {
             super(StickerGrid.this.context);

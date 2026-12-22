@@ -109,6 +109,7 @@ public final class GboardVietExtrasSettingsActivity extends Activity {
     private void addStickers() {
         heading("Sticker");
         note("Mở bằng nút sticker ở đầu thanh emoji, hoặc nút Hình dán trong menu của bàn phím.");
+        toggle("Tự thêm viền trắng cho sticker (trừ ảnh động)", ExtrasSettings.KEY_OUTLINE, true);
         toggle("Khung emoji, GIF cao bằng bàn phím",
                 ExtrasSettings.KEY_EQUAL_PANELS, true);
         toggle("Nút sticker trên thanh emoji", ExtrasSettings.KEY_EMOJI_BAR, true);

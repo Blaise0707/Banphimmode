@@ -41,6 +41,7 @@ final class TelexSwipe {
     private static final long LEAVE_MS = 280;
     private static final float CANCELLED_TRAVEL = 1.5f;
     private static final long LOAD_WAIT_MS = 2500;
+    private static final long REJECTED_MS = 8000;
     private static final long CHIPS_MS = 8000;
     private static final int CHOICES = 3;
 
@@ -66,6 +67,9 @@ final class TelexSwipe {
         boolean ended;
         boolean queued;
         long queuedAt;
+        /** What the keys showed: 1 capitals, -1 small letters, 0 unknown. */
+        final int shown;
+        final boolean shift;
 
         Track(View view, MotionEvent event, int index, TelexDecoder.Layout layout, int first) {
             this.view = view;
@@ -74,6 +78,10 @@ final class TelexSwipe {
             pointer = event.getPointerId(index);
             downTime = event.getEventTime();
             second = index > 0 || event.getPointerCount() > 1;
+            shown = KeyLayoutReader.shownCase(layout.key);
+            shift = shiftUsed;
+            sawCapitals |= shown > 0;
+            sawSmall |= shown < 0;
             add(event.getX(index), event.getY(index), downTime);
         }
 
@@ -116,6 +124,8 @@ final class TelexSwipe {
     /** There was a swipe since the first finger came down, so Gboard must not decode any. */
     private static boolean swiped;
     private static boolean swallowing;
+    /** The view that is touched, if swipes on it are ours to handle. */
+    private static View touched;
 
     private static TelexDecoder.Layout layout;
     private static WeakReference<View> layoutView = new WeakReference<>(null);
@@ -126,6 +136,14 @@ final class TelexSwipe {
     private static String lastWord;
     /** Deleted right after it was swiped: the same swipe should give something else. */
     private static String rejected;
+    private static long rejectedAt;
+    /** The shift key was used after the last word, so what the keys show counts. */
+    private static boolean shiftUsed;
+    /** Both have to be seen before what the keys show can be trusted. */
+    private static boolean sawCapitals;
+    private static boolean sawSmall;
+    /** When something else than a letter was last touched: space, punctuation, a suggestion. */
+    private static long otherKeyAt;
     private static boolean loading;
 
     // For the check report; never what was typed.
@@ -142,7 +160,7 @@ final class TelexSwipe {
     static void preload() {
         if (loading) return;
         loading = true;
-        new Thread(TelexLexicon::load, "telex-lexicon").start();
+        new Thread(TelexLexicon::tryLoad, "telex-lexicon").start();
     }
 
     static String status() {
@@ -170,10 +188,12 @@ final class TelexSwipe {
             TRACKS.clear();
             swiped = false;
             swallowing = false;
-            if (KeyboardHost.isKeyArea(view)) onDown(view, event);
+            touched = null;
+            if (!KeyboardHost.isKeyArea(view)) otherKeyAt = SystemClock.uptimeMillis();
+            else if (onDown(view, event)) touched = view;
             return swallowing ? null : event;
         }
-        if (TRACKS.isEmpty() || TRACKS.get(0).view != view) return swallowing ? null : event;
+        if (touched != view) return swallowing ? null : event;
         for (Track track : TRACKS) if (!track.ended) track.add(event);
         MotionEvent result = event;
         switch (action) {
@@ -211,6 +231,10 @@ final class TelexSwipe {
         Track track = TRACKS.get(position);
         track.ended = true;
         if (!track.isSwipe()) {
+            // Held down, a letter can give punctuation.
+            if (event.getEventTime() - track.downTime > LEAVE_MS) {
+                otherKeyAt = SystemClock.uptimeMillis();
+            }
             separateFromLastWord(track);
             return event;
         }
@@ -292,44 +316,76 @@ final class TelexSwipe {
         }
     }
 
-    private static void onDown(View view, MotionEvent event) {
+    /** True if this touch is one to follow. */
+    private static boolean onDown(View view, MotionEvent event) {
         KeyboardHost.hideChips();
         refusal = null;
+        long otherBefore = otherKeyAt;
+        otherKeyAt = SystemClock.uptimeMillis();
         InputMethodService service = service(view);
         if (service == null) {
             refusal = "no service";
-            return;
+            return false;
         }
         if (ExtrasSettings.swipeMode(service) == ExtrasSettings.SWIPE_OFF
                 || !KeyboardHost.isPlainText(service.getCurrentInputEditorInfo())) {
             refusal = "off or special field";
             lastWord = null;
-            return;
+            return false;
+        }
+        if (TelexLexicon.isBroken()) {
+            refusal = "no word list";
+            return false;
         }
         if (TelexLexicon.loaded() == null) preload();
         layout = layoutOf(view);
         if (layout == null) {
             refusal = "keys not found";
             lastWord = null;
-            return;
+            return false;
         }
         if (lastWord != null && isOnBackspace(event.getX(), event.getY())) {
             String word = lastWord;
             if (replaceLastWord(service, "")) {
                 rejected = word;
+                rejectedAt = SystemClock.uptimeMillis();
                 swallowing = true;
                 view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-                return;
+                return false;
             }
         }
+        if (KeyboardHost.typesIntoGboard(view)) {
+            refusal = "Gboard's own field";
+            lastWord = null;
+            return false;
+        }
+        if (isOnShift(event.getX(), event.getY())) shiftUsed = true;
+        else if (letterAt(layout, event.getX(), event.getY(), false) >= 0) {
+            // Never 0, which stands for "no idea what is touched".
+            otherKeyAt = Math.max(1, otherBefore);
+        }
         follow(view, event);
-        if (TRACKS.isEmpty()) lastWord = null;
+        if (TRACKS.isEmpty() && !isOnShift(event.getX(), event.getY())) lastWord = null;
+        return true;
+    }
+
+    /** False if only letters were touched lately, so no word can have been finished. */
+    static boolean mayHaveEndedWord() {
+        return otherKeyAt == 0 || SystemClock.uptimeMillis() - otherKeyAt < 1500;
+    }
+
+    /** Another field: nothing of the last one matters any more. */
+    static void forget() {
+        lastWord = null;
+        rejected = null;
+        shiftUsed = false;
     }
 
     /** Follows the finger that just came down, if it is on a letter. */
     private static void follow(View view, MotionEvent event) {
         int index = event.getActionIndex();
         int letter = letterAt(layout, event.getX(index), event.getY(index), false);
+        if (letter < 0) otherKeyAt = SystemClock.uptimeMillis();
         if (letter < 0 && letterAt(layout, event.getX(index), event.getY(index), true) < 0) return;
         InputMethodService service = service(view);
         if (service == null) return;
@@ -356,7 +412,7 @@ final class TelexSwipe {
             layoutWidth = view.getWidth();
             layoutHeight = view.getHeight();
             // The same view can change its keys or language.
-            layoutUntil = now + 1500;
+            layoutUntil = now + 1000;
         }
         return layout;
     }
@@ -366,6 +422,19 @@ final class TelexSwipe {
         int m = 'm' - 'a';
         return x > layout.x[m] + layout.keyWidth * 0.6f
                 && Math.abs(y - layout.y[m]) <= layout.keyHeight * 0.5f;
+    }
+
+    /** Left of Z, on the same row. */
+    private static boolean isOnShift(float x, float y) {
+        int z = 'z' - 'a';
+        return x < layout.x[z] - layout.keyWidth * 0.6f
+                && Math.abs(y - layout.y[z]) <= layout.keyHeight * 0.5f;
+    }
+
+    /** What the app wants at this place, unless the user has pressed shift. */
+    private static boolean wantsCapital(Track swipe, boolean automatic) {
+        boolean readable = swipe.shown != 0 && sawCapitals && sawSmall;
+        return swipe.shift && readable ? swipe.shown > 0 : automatic;
     }
 
     private static void finish(Track swipe) {
@@ -388,15 +457,21 @@ final class TelexSwipe {
                 return;
             }
             done++;
-            if (needsSpace(before)) connection.commitText(" ", 1);
+            // No answer means a busy app, not an empty field.
+            if (before == null ? lastWord != null : needsSpace(before)) {
+                connection.commitText(" ", 1);
+            }
             EditorInfo info = service.getCurrentInputEditorInfo();
-            if (info != null && connection.getCursorCapsMode(info.inputType) != 0) {
+            if (wantsCapital(swipe, info != null
+                    && connection.getCursorCapsMode(info.inputType) != 0)) {
                 for (int i = 0; i < words.size(); i++) words.set(i, capitalize(words.get(i)));
             }
-            if (words.size() > 1 && words.get(0).equalsIgnoreCase(rejected)) {
+            if (words.size() > 1 && words.get(0).equalsIgnoreCase(rejected)
+                    && SystemClock.uptimeMillis() - rejectedAt < REJECTED_MS) {
                 words.add(words.remove(0));
             }
             rejected = null;
+            shiftUsed = false;
             lastWord = words.get(0);
             connection.commitText(lastWord, 1);
         } finally {
@@ -407,9 +482,7 @@ final class TelexSwipe {
 
     private static List<String> decode(
             Context context, TelexDecoder decoder, Track swipe, String before) {
-        String[] tokens = before.trim().split("[^\\p{L}\\p{M}]+");
-        String previous = tokens.length == 0 ? null
-                : ExtrasSettings.normalize(tokens[tokens.length - 1]);
+        String previous = previousWord(before);
         List<String> words = new ArrayList<>();
         for (TelexDecoder.Candidate candidate
                 : decoder.decode(swipe.xs, swipe.ys, swipe.count, swipe.layout, previous,
@@ -421,6 +494,21 @@ final class TelexSwipe {
             if (learned != null && words.remove(learned)) words.add(0, learned);
         }
         return words;
+    }
+
+    /** Null at the start of a sentence, where the word before says nothing about the next one. */
+    static String previousWord(String before) {
+        int end = before.length();
+        while (end > 0 && !Character.isLetter(before.charAt(end - 1))
+                && Character.getType(before.charAt(end - 1)) != Character.NON_SPACING_MARK) {
+            if (".!?\u2026\n".indexOf(before.charAt(--end)) >= 0) return null;
+        }
+        int start = end;
+        while (start > 0 && (Character.isLetter(before.charAt(start - 1))
+                || Character.getType(before.charAt(start - 1)) == Character.NON_SPACING_MARK)) {
+            start--;
+        }
+        return start == end ? null : ExtrasSettings.normalize(before.substring(start, end));
     }
 
     private static void showChoices(View view, InputMethodService service, List<String> words) {
@@ -473,6 +561,8 @@ final class TelexSwipe {
 
     /** Tapping a letter right after a swiped word starts a new word. Before Gboard types it. */
     private static void separateFromLastWord(Track tapped) {
+        rejected = null;
+        shiftUsed = false;
         if (lastWord == null || tapped.first < 0) {
             lastWord = null;
             return;
@@ -527,6 +617,7 @@ final class TelexSwipe {
 
     static void reset() {
         TRACKS.clear();
+        touched = null;
         swallowing = false;
         FINISHED.clear();
     }

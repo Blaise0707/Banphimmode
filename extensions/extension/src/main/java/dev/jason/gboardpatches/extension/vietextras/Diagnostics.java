@@ -25,11 +25,13 @@ final class Diagnostics {
     private static final Deque<String> ERRORS = new ArrayDeque<>();
     private static String lastLetters = "never shown";
     private static String lastPanel = "never shown";
+    private static int seenLetters;
+    private static int seenPanels;
 
     private Diagnostics() {
     }
 
-    static void error(String where, Throwable error) {
+    static synchronized void error(String where, Throwable error) {
         Log.e(KeyboardHost.TAG, where + " failed", error);
         StackTraceElement[] trace = error.getStackTrace();
         String text = where + ": " + error + (trace.length > 0 ? " at " + trace[0] : "");
@@ -41,6 +43,8 @@ final class Diagnostics {
     /** Remembers the whole window for the last letter keyboard and the last other panel. */
     static void shown(View keys) {
         boolean letters = KeyboardHost.isLetters(keys);
+        // They look the same every time, and this is work while someone types.
+        if ((letters ? seenLetters++ : seenPanels++) >= 6) return;
         View root = keys.getRootView();
         // The panel may still get its final height.
         KeyboardHost.MAIN.postDelayed(() -> {
@@ -117,7 +121,7 @@ final class Diagnostics {
                 + (frame.keysTop - frame.top) + " window " + frame.window;
     }
 
-    static String report(Context context) {
+    static synchronized String report(Context context) {
         SharedPreferences prefs = ExtrasSettings.prefs(context);
         StringBuilder out = new StringBuilder("Gboard Viet+ ").append(BuildConfig.PATCH_VERSION)
                 .append(", ").append(Build.MODEL).append(", Android ").append(Build.VERSION.SDK_INT)

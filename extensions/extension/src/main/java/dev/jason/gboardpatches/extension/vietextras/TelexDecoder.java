@@ -43,6 +43,8 @@ final class TelexDecoder {
         float keyHeight;
         /** The space bar says so. */
         boolean vietnamese;
+        /** The view of some letter, to see if it is a capital now. */
+        Object key;
     }
 
     private static final float PATH_WEIGHT = 3f;
@@ -81,6 +83,7 @@ final class TelexDecoder {
     private final Map<String, Integer> index = new HashMap<>();
     private final int[][] followers;
     private final List<List<Template>> byFirst = new ArrayList<>();
+    private int longest;
 
     TelexDecoder(String[] words, float[] priors, int vietnamese, int[][] followers) {
         this.words = words;
@@ -94,6 +97,7 @@ final class TelexDecoder {
                 byte[] keys = keys(spelling.getKey());
                 if (keys != null && keys.length > 1) {
                     byFirst.get(keys[0]).add(new Template(keys, i, spelling.getValue()));
+                    longest = Math.max(longest, keys.length);
                 }
             }
         }
@@ -210,6 +214,7 @@ final class TelexDecoder {
         float[] bestSpatial = new float[words.length];
         Arrays.fill(best, Float.MAX_VALUE);
         float leader = Float.MAX_VALUE;
+        float[] row = new float[longest];
         for (int first = 0; first < 26; first++) {
             if (distance2(px[0], py[0], kx[first], ky[first]) > radius * radius) continue;
             for (Template template : byFirst.get(first)) {
@@ -234,7 +239,8 @@ final class TelexDecoder {
                 }
                 float cap = Math.min(best[template.word], leader + 9f);
                 if (language >= cap) continue;
-                float spatial = align(px, py, n, spacing, template.keys, kx, ky, cap - language);
+                float spatial = align(
+                        px, py, n, spacing, template.keys, kx, ky, cap - language, row);
                 float cost = language + spatial;
                 if (cost < best[template.word]) {
                     best[template.word] = cost;
@@ -258,10 +264,9 @@ final class TelexDecoder {
      * segment it is on, and moving to the next segment pays the distance to the key in between.
      */
     private static float align(float[] px, float[] py, int n, float spacing, byte[] keys,
-            float[] kx, float[] ky, float cap) {
+            float[] kx, float[] ky, float cap, float[] row) {
         int segments = keys.length - 1;
-        float[] row = new float[segments];
-        Arrays.fill(row, Float.MAX_VALUE);
+        Arrays.fill(row, 0, segments, Float.MAX_VALUE);
         row[0] = END_WEIGHT * distance2(px[0], py[0], kx[keys[0]], ky[keys[0]]);
         float unit = PATH_WEIGHT * spacing;
         for (int i = 0; i < n; i++) {

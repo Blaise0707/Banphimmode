@@ -389,6 +389,7 @@ extensions/extension/src/main/java/dev/jason/gboardpatches/extension/toprowswipe
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/toprowswipe/GboardTopRowSwipeStrings.java
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/toprowswipe/GboardTopRowSwipeUiSafety.java
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/toprowswipe/QuickJsScriptEvaluator.java
+extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/BarSpace.java
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/Diagnostics.java
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/EmojiBar.java
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/ExtrasSettings.java
@@ -405,6 +406,7 @@ extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/ShakeToUndo.java
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/StickerAccessPoint.java
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/StickerGrid.java
+extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/StickerOutline.java
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/StickerPanel.java
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/StickerStore.java
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/TelexDecoder.java

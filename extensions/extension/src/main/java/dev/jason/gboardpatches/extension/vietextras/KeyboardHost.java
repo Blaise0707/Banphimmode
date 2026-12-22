@@ -3,6 +3,7 @@ package dev.jason.gboardpatches.extension.vietextras;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.res.Configuration;
+import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
 import android.inputmethodservice.InputMethodService;
 import android.os.Handler;
@@ -16,6 +17,7 @@ import android.view.ViewGroup;
 import android.view.ViewParent;
 import android.view.ViewTreeObserver;
 import android.view.inputmethod.EditorInfo;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.PopupWindow;
 import android.widget.TextView;
@@ -23,14 +25,18 @@ import android.widget.Toast;
 
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.IntConsumer;
 
 import dev.jason.gboardpatches.extension.settings.GboardPatchesFeatureAvailability;
+import dev.jason.gboardpatches.extension.settings.GboardPatchesSettings;
 
 /** Tracks the visible key area and provides popup helpers. Main thread only. */
 final class KeyboardHost {
@@ -54,6 +60,11 @@ final class KeyboardHost {
     private static int lettersTarget;
     private static int sampleTries;
     private static Watcher watcher;
+    /** Until when a feature counts as missing; MAX_VALUE for one that is there. */
+    private static final Map<String, Long> FEATURES = new ConcurrentHashMap<>();
+    private static final Map<Class<?>, Boolean> KEYBOARD_CLASSES = new HashMap<>();
+    /** Nothing here can work before the first unlock after a restart: no settings, no stickers. */
+    private static boolean unlocked;
     private static final List<View> FOUND = new ArrayList<>();
     private static final Set<View> SHOWN_BEFORE =
             Collections.newSetFromMap(new WeakHashMap<>());
@@ -185,9 +196,12 @@ final class KeyboardHost {
         if (checked != null && (checked == Long.MAX_VALUE || now < checked)) {
             return checked == Long.MAX_VALUE;
         }
-        boolean result = KeyLayoutReader.read(view) != null || KeyLayoutReader.hasTypingKeys(view);
-        // The keys get their letters a moment after the view shows up, so ask again soon.
-        LETTERS.put(view, result ? Long.MAX_VALUE : now + 50);
+        boolean list = KeyLayoutReader.hasList(view);
+        boolean result = !list
+                && (KeyLayoutReader.read(view) != null || KeyLayoutReader.hasTypingKeys(view));
+        // The keys get their letters a moment after the view shows up, so ask again soon. A panel
+        // with a list stays one, and going through all its emoji would cost frames.
+        LETTERS.put(view, result ? Long.MAX_VALUE : now + (list ? 5000 : 50));
         return result;
     }
 
@@ -216,7 +230,8 @@ final class KeyboardHost {
         int toolbar = top < 0 ? 0 : origin[1] - top;
         if (toolbar < dp(keys, 24)) toolbar = dp(keys, STRIP_DP);
         // Search results can make the toolbar higher for a while.
-        if (letters != null && !lettersFromDisk && letters.width == keys.getWidth()) {
+        if (letters != null && !lettersFromDisk && letters.width == keys.getWidth()
+                && seenHeight == keys.getHeight()) {
             toolbar = Math.min(toolbar, letters.keysTop - letters.top);
         }
         return new Frame(origin[0], keys.getWidth(), origin[1] - toolbar, origin[1],
@@ -238,6 +253,10 @@ final class KeyboardHost {
         }
     }
 
+    static boolean isUnlocked() {
+        return unlocked;
+    }
+
     static InputMethodService lastService() {
         return serviceRef.get();
     }
@@ -253,6 +272,8 @@ final class KeyboardHost {
             MAIN.post(() -> watch(service));
             return;
         }
+        if (!unlocked && !GboardPatchesSettings.isUserUnlocked(service)) return;
+        unlocked = true;
         if (service.getWindow() == null || service.getWindow().getWindow() == null) return;
         View window = service.getWindow().getWindow().getDecorView();
         if (watcher != null && watcher.window == window) return;
@@ -281,6 +302,7 @@ final class KeyboardHost {
             window.removeOnAttachStateChangeListener(this);
             stopObserving();
             hidden();
+            EmojiBar.forget();
         }
 
         @Override
@@ -328,8 +350,10 @@ final class KeyboardHost {
                     updateQueued = true;
                     MAIN.post(() -> {
                         updateQueued = false;
-                        View now = picked.get();
-                        update(now != null && isKeyArea(now) ? now : null);
+                        attempt("update", () -> {
+                            View now = picked.get();
+                            update(now != null && isKeyArea(now) ? now : null);
+                        });
                     });
                 }
             } catch (Throwable t) {
@@ -347,6 +371,10 @@ final class KeyboardHost {
         FOUND.clear();
         collectKeyAreas(window, 0);
         View before = picked.get();
+        if (FOUND.size() == 1 && FOUND.get(0) == before && SHOWN_BEFORE.size() == 1) {
+            FOUND.clear();
+            return before;
+        }
         View result = null;
         for (View view : FOUND) {
             if (result == null || view == before) result = view;
@@ -375,10 +403,16 @@ final class KeyboardHost {
     }
 
     private static boolean isSoftKeyboardView(View view) {
-        for (Class<?> c = view.getClass(); c != null && c != View.class; c = c.getSuperclass()) {
-            if (c.getName().endsWith(".SoftKeyboardView")) return true;
+        Class<?> type = view.getClass();
+        Boolean known = KEYBOARD_CLASSES.get(type);
+        if (known == null) {
+            known = false;
+            for (Class<?> c = type; c != null && c != View.class; c = c.getSuperclass()) {
+                if (c.getName().endsWith(".SoftKeyboardView")) known = true;
+            }
+            KEYBOARD_CLASSES.put(type, known);
         }
-        return false;
+        return known;
     }
 
     /** Null when no keys are on screen. */
@@ -389,8 +423,8 @@ final class KeyboardHost {
             return;
         }
         EditorInfo info = editorInfo(view);
-        if (anchor == view && sameField(shownFor, info) && StickerPanel.isOpen()) {
-            // Chat apps restart the field after every sent sticker.
+        if (anchor == view && sameField(shownFor, info)) {
+            // Chat apps restart the field after every message and sticker.
             shownFor = info;
             return;
         }
@@ -411,6 +445,7 @@ final class KeyboardHost {
         Context context = view.getContext();
         attempt("swipe", () -> {
             if (!has(context, ExtrasSettings.FEATURE_SWIPE)) return;
+            if (ExtrasSettings.swipeMode(context) == ExtrasSettings.SWIPE_OFF) return;
             TelexSwipe.preload();
             if (isLetters(view)) TelexSwipe.onLettersShown(view);
         });
@@ -424,7 +459,8 @@ final class KeyboardHost {
         });
     }
 
-    private static void attempt(String what, Runnable action) {
+    /** A mistake in here must never take the keyboard down. */
+    static void attempt(String what, Runnable action) {
         try {
             action.run();
         } catch (Throwable t) {
@@ -432,9 +468,28 @@ final class KeyboardHost {
         }
     }
 
-    private static boolean sameField(EditorInfo a, EditorInfo b) {
-        return a != null && b != null && a.fieldId == b.fieldId
-                && a.packageName != null && a.packageName.equals(b.packageName);
+    static boolean sameField(EditorInfo a, EditorInfo b) {
+        return a != null && b != null && a.fieldId == b.fieldId && a.inputType == b.inputType
+                && a.packageName != null && a.packageName.equals(b.packageName)
+                && Arrays.equals(a.contentMimeTypes, b.contentMimeTypes);
+    }
+
+    /** The keyboard comes up for a field, rather than the app restarting the same one. */
+    static void inputStarted(InputMethodService service, boolean restarting) {
+        watch(service);
+        if (restarting || Looper.myLooper() != Looper.getMainLooper()
+                || sameField(shownFor, service.getCurrentInputEditorInfo())) {
+            return;
+        }
+        hidden();
+        TelexSwipe.forget();
+    }
+
+    /** Gboard's window is gone: no panel, and no sensor that drains the battery. */
+    static void windowHidden() {
+        hidden();
+        MAIN.removeCallbacks(SAMPLE);
+        TelexSwipe.forget();
     }
 
     static void hidden() {
@@ -445,8 +500,16 @@ final class KeyboardHost {
         anchorRef = new WeakReference<>(null);
     }
 
+    /** Asked for every frame and touch, while finding out is slow. */
     static boolean has(Context context, String feature) {
-        return GboardPatchesFeatureAvailability.hasFeature(context, feature);
+        Long known = FEATURES.get(feature);
+        if (known != null && known == Long.MAX_VALUE) return true;
+        long now = SystemClock.uptimeMillis();
+        if (known != null && now < known) return false;
+        boolean result = GboardPatchesFeatureAvailability.hasFeature(context, feature);
+        // "No" is also the answer when the system was too busy, so do not believe it forever.
+        FEATURES.put(feature, result ? Long.MAX_VALUE : now + 10_000);
+        return result;
     }
 
     /** The suggestion strip and key popups are SoftKeyboardViews too; only the key area is this big. */
@@ -467,6 +530,36 @@ final class KeyboardHost {
             }
             ViewParent parent = current.getParent();
             current = parent instanceof View ? (View) parent : null;
+        }
+        return null;
+    }
+
+    /**
+     * Gboard's own search box, as for emoji and translations, gets the typing now. Words of ours
+     * would end up in the app behind it.
+     */
+    static boolean typesIntoGboard(View keys) {
+        Frame normal = letterFrame(keys);
+        View field = textField(keys.getRootView(), new int[]{400});
+        if (field == null) return false;
+        if (field.isFocused()) return true;
+        int[] place = new int[2];
+        field.getLocationInWindow(place);
+        return normal != null && place[1] < normal.top - dp(keys, 8);
+    }
+
+    private static View textField(View view, int[] left) {
+        if (view.getVisibility() != View.VISIBLE || left[0]-- <= 0) return null;
+        if (view instanceof EditText) {
+            // One that is there but cannot be seen must not switch swiping off.
+            return view.getWidth() > dp(view, 60) && view.getHeight() > dp(view, 16)
+                    && view.getAlpha() > 0.1f && view.getGlobalVisibleRect(new Rect()) ? view : null;
+        }
+        if (!(view instanceof ViewGroup) || isSoftKeyboardView(view) && isKeyArea(view)) return null;
+        ViewGroup group = (ViewGroup) view;
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View found = textField(group.getChildAt(i), left);
+            if (found != null) return found;
         }
         return null;
     }
@@ -506,11 +599,7 @@ final class KeyboardHost {
             int position = i;
             View.OnClickListener listener = v -> {
                 hideChips();
-                try {
-                    onPick.accept(position);
-                } catch (Throwable t) {
-                    Log.e(TAG, "chip failed", t);
-                }
+                attempt("chip", () -> onPick.accept(position));
             };
             String icon = icons == null ? null : icons.get(i);
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, inner, 1);
@@ -540,8 +629,9 @@ final class KeyboardHost {
             }
             row.addView(chip, params);
         }
-        chips = popup(row, frame.width, height);
-        chips.showAtLocation(anchor, Gravity.TOP | Gravity.LEFT, frame.x, frame.top);
+        PopupWindow popup = popup(row, frame.width, height);
+        popup.showAtLocation(anchor, Gravity.TOP | Gravity.LEFT, frame.x, frame.top);
+        chips = popup;
         MAIN.postDelayed(HIDE_CHIPS, durationMs);
     }
 

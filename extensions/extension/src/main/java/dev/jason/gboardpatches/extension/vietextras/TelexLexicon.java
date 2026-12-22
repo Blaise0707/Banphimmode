@@ -6,6 +6,7 @@ import java.util.List;
 /** Unpacks {@link TelexLexiconData}. Takes a moment, so call it off the main thread. */
 final class TelexLexicon {
     private static volatile TelexDecoder decoder;
+    private static volatile boolean broken;
 
     private TelexLexicon() {
     }
@@ -13,6 +14,20 @@ final class TelexLexicon {
     /** Null until {@link #load()} has finished. */
     static TelexDecoder loaded() {
         return decoder;
+    }
+
+    static boolean isBroken() {
+        return broken;
+    }
+
+    /** For a thread of its own. */
+    static void tryLoad() {
+        try {
+            load();
+        } catch (Throwable t) {
+            broken = true;
+            KeyboardHost.MAIN.post(() -> Diagnostics.error("word list", t));
+        }
     }
 
     static synchronized TelexDecoder load() {

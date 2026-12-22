@@ -79,8 +79,19 @@ public final class GboardStickerManagerActivity extends Activity {
                     KeyboardTheme.luminance(theme.background) > 0.5f ? light : 0, light);
         }
 
-        String chosen = savedInstanceState == null ? getIntent().getStringExtra(EXTRA_SELECT) : null;
-        if (chosen != null && stickers.all().contains(chosen)) stickers.toggle(chosen);
+        ArrayList<String> chosen = new ArrayList<>();
+        if (savedInstanceState != null) {
+            chosen = savedInstanceState.getStringArrayList(EXTRA_SELECT);
+        } else if (getIntent().getStringExtra(EXTRA_SELECT) != null) {
+            chosen.add(getIntent().getStringExtra(EXTRA_SELECT));
+        }
+        if (chosen != null) stickers.selected.addAll(chosen);
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putStringArrayList(EXTRA_SELECT, new ArrayList<>(stickers.selected));
     }
 
     @Override

@@ -2,6 +2,7 @@ package dev.jason.gboardpatches.extension.vietextras;
 
 import android.content.Context;
 import android.graphics.Color;
+import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -19,27 +20,31 @@ import java.util.Map;
 /**
  * Sticker button at the start of the emoji panel's category bar, before the recent emoji.
  *
- * <p>The bar gets some padding and the button is put there. Everything is found by size and place,
- * since Gboard's names for it change. If it is not found, the panel stays as it is.
+ * <p>{@link BarSpace} makes room for it. Everything is found by size and place, since Gboard's names
+ * for it change. If it is not found, the panel stays as it is.
  */
 final class EmojiBar {
     private static final int LOOK_MS = 90;
-    private static final int LOOKS = 22;
+    private static final int LOOKS = 14;
+    private static final int CHECK_MS = 40;
 
     private static final class Bar {
         ImageView button;
         ViewGroup host;
         int size;
-        int padding;
-        boolean clip;
-        int repairs;
+        BarSpace space;
+        /** Not to be seen until there is room for it. */
+        boolean repairing;
+        boolean settling;
     }
 
     private static final Map<View, Bar> BARS = new HashMap<>();
+    private static final Map<Class<?>, Boolean> EMOJI_CLASSES = new HashMap<>();
     private static final int[] A = new int[2];
     private static final int[] B = new int[2];
     /** Changes with every panel, so that a search for an earlier one ends. */
     private static int session;
+    private static long lookedAgain;
     private static ImageView pressed;
     static String status = "not looked for yet";
 
@@ -77,11 +82,17 @@ final class EmojiBar {
     /** The bar and the emoji appear a moment after the panel. */
     private static void look(View keys, int current, int looks) {
         if (current != session || !KeyboardHost.isKeyArea(keys)) return;
+        if (KeyboardHost.isLetters(keys)) {
+            status = "letters";
+            return;
+        }
         try {
             if (isEmoji(keys)) {
                 View strip = findStrip(keys);
                 if (strip != null) {
-                    if (!BARS.containsKey(strip)) add(strip);
+                    Bar bar = BARS.get(strip);
+                    if (bar == null) add(strip);
+                    else if (bar.repairing) settle(strip, bar);
                     return;
                 }
                 status = "emoji, but no bar";
@@ -93,8 +104,33 @@ final class EmojiBar {
             return;
         }
         if (looks < LOOKS) {
-            KeyboardHost.MAIN.postDelayed(() -> look(keys, current, looks + 1), LOOK_MS);
+            // Mostly it is there soon. Later on it is not worth many frames.
+            KeyboardHost.MAIN.postDelayed(() -> look(keys, current, looks + 1),
+                    looks < 6 ? LOOK_MS : LOOK_MS * 3);
         }
+    }
+
+    /** From GIF back to emoji it can be a new bar in the same key area. */
+    private static void lookAgain(View touched) {
+        View keys = KeyboardHost.anchor();
+        long now = SystemClock.uptimeMillis();
+        if (keys == null || now - lookedAgain < 1000 || keys.getRootView() != touched.getRootView()
+                || KeyboardHost.isLetters(keys) || !wanted(keys)) {
+            return;
+        }
+        for (Map.Entry<View, Bar> entry : BARS.entrySet()) {
+            if (entry.getKey().isShown()) return;
+        }
+        lookedAgain = now;
+        int current = ++session;
+        KeyboardHost.MAIN.postDelayed(() -> look(keys, current, LOOKS - 3), 300);
+    }
+
+    /** The keyboard with these views is gone. */
+    static void forget() {
+        session++;
+        BARS.clear();
+        pressed = null;
     }
 
     // Finding
@@ -105,8 +141,14 @@ final class EmojiBar {
 
     private static boolean hasEmojiClass(View view, int[] left) {
         if (view.getVisibility() != View.VISIBLE || left[0]-- <= 0) return false;
-        String name = view.getClass().getName().toLowerCase(Locale.ROOT);
-        if (name.contains("emoji") && !name.contains("kitchen")) return true;
+        Class<?> type = view.getClass();
+        Boolean emoji = EMOJI_CLASSES.get(type);
+        if (emoji == null) {
+            String name = type.getName().toLowerCase(Locale.ROOT);
+            emoji = name.contains("emoji") && !name.contains("kitchen");
+            EMOJI_CLASSES.put(type, emoji);
+        }
+        if (emoji) return true;
         if (!(view instanceof ViewGroup)) return false;
         ViewGroup group = (ViewGroup) view;
         for (int i = 0; i < group.getChildCount(); i++) {
@@ -209,38 +251,43 @@ final class EmojiBar {
         Context context = strip.getContext();
         KeyboardTheme theme = KeyboardTheme.current(context);
         bar.size = pitch(strip);
-        bar.padding = strip.getPaddingLeft();
-        bar.clip = ((ViewGroup) strip).getClipToPadding();
         bar.button = PanelIcons.button(context, PanelIcons.glyph(PanelIcons.STICKER_FILLED,
                         KeyboardTheme.withAlpha(theme.text, 120), KeyboardHost.dp(strip, 17)),
                 Color.TRANSPARENT, KeyboardTheme.withAlpha(theme.text, 40), "Sticker",
-                v -> StickerPanel.openSoon());
+                v -> KeyboardHost.attempt("sticker button", StickerPanel::openSoon));
         // Constraint layouts insist on ids.
         bar.button.setId(View.generateViewId());
         bar.host.addView(bar.button, new ViewGroup.LayoutParams(bar.size, bar.size));
+        bar.button.setVisibility(View.INVISIBLE);
         BARS.put(strip, bar);
-        makeRoom(strip, bar);
-        status = "added to " + strip.getClass().getName() + " in " + bar.host.getClass().getName()
-                + ", size " + bar.size;
-        sync(strip, bar);
+        bar.space = new BarSpace(strip, bar.size, KeyboardHost.dp(strip, 6));
+        settle(strip, bar);
     }
 
-    private static void makeRoom(View strip, Bar bar) {
-        boolean atStart = !strip.canScrollHorizontally(-1);
-        ((ViewGroup) strip).setClipToPadding(true);
-        strip.setPadding(bar.padding + bar.size, strip.getPaddingTop(), strip.getPaddingRight(),
-                strip.getPaddingBottom());
-        // A list keeps its first item where it was, which is now below the button.
-        if (atStart) strip.post(() -> strip.scrollBy(-bar.size, 0));
+    /** The button shows once there is room for it. */
+    private static void settle(View strip, Bar bar) {
+        bar.repairing = true;
+        // One chain of checks is enough.
+        if (bar.settling) return;
+        bar.settling = true;
+        KeyboardHost.MAIN.postDelayed(() -> KeyboardHost.attempt("emoji bar", () -> {
+            bar.settling = false;
+            if (BARS.get(strip) != bar || !strip.isAttachedToWindow()) return;
+            boolean ready = bar.space.check();
+            status = "in " + strip.getClass().getName() + " / " + bar.host.getClass().getName()
+                    + ", size " + bar.size + ", " + bar.space.describe();
+            if (ready) {
+                bar.repairing = false;
+                strip.invalidate();
+            } else {
+                settle(strip, bar);
+            }
+        }), CHECK_MS);
     }
 
     private static void remove(View strip, Bar bar) {
         bar.host.removeView(bar.button);
-        if (strip.getPaddingLeft() == bar.padding + bar.size) {
-            strip.setPadding(bar.padding, strip.getPaddingTop(), strip.getPaddingRight(),
-                    strip.getPaddingBottom());
-        }
-        ((ViewGroup) strip).setClipToPadding(bar.clip);
+        bar.space.undo();
     }
 
     /** Something around the bar that lets its children be placed freely. */
@@ -273,25 +320,26 @@ final class EmojiBar {
 
     private static void sync(View strip, Bar bar) {
         if (!strip.isAttachedToWindow() || !bar.button.isAttachedToWindow()) return;
-        boolean visible = strip.isShown() && strip.getWidth() > bar.size * 2;
+        boolean shown = strip.isShown() && strip.getWidth() > bar.size * 2;
+        if (shown && !bar.space.keep() && !bar.repairing) {
+            bar.repairing = true;
+            KeyboardHost.MAIN.post(() -> KeyboardHost.attempt("emoji bar", () -> {
+                if (BARS.get(strip) != bar) return;
+                bar.space.repair();
+                settle(strip, bar);
+            }));
+        }
+        boolean visible = shown && !bar.repairing;
         int wanted = visible ? View.VISIBLE : View.INVISIBLE;
         if (bar.button.getVisibility() != wanted) bar.button.setVisibility(wanted);
         if (!visible) return;
         strip.getLocationInWindow(A);
         bar.host.getLocationInWindow(B);
-        float x = A[0] - B[0] + bar.padding;
+        float x = bar.space.buttonLeft() - B[0];
         float y = A[1] - B[1] + (strip.getHeight() - bar.size) / 2f;
         if (bar.button.getX() != x) bar.button.setX(x);
         if (bar.button.getY() != y) bar.button.setY(y);
         if (bar.button.getAlpha() != strip.getAlpha()) bar.button.setAlpha(strip.getAlpha());
-        if (strip.getPaddingLeft() != bar.padding + bar.size && bar.repairs < 5) {
-            bar.repairs++;
-            KeyboardHost.MAIN.post(() -> {
-                if (BARS.get(strip) != bar) return;
-                bar.padding = strip.getPaddingLeft();
-                makeRoom(strip, bar);
-            });
-        }
     }
 
     /** Gboard handles all touches on its toolbar itself, so take ours first. True if it was. */
@@ -300,7 +348,10 @@ final class EmojiBar {
         if (action == MotionEvent.ACTION_DOWN) {
             pressed = null;
             for (Bar bar : BARS.values()) if (isOn(bar.button, view, event)) pressed = bar.button;
-            if (pressed == null) return false;
+            if (pressed == null) {
+                lookAgain(view);
+                return false;
+            }
             pressed.setPressed(true);
             return true;
         }

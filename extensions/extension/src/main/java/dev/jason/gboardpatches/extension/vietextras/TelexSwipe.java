@@ -1,0 +1,533 @@
+package dev.jason.gboardpatches.extension.vietextras;
+
+import android.content.Context;
+import android.graphics.Rect;
+import android.inputmethodservice.InputMethodService;
+import android.os.Build;
+import android.os.SystemClock;
+import android.view.HapticFeedbackConstants;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
+
+import java.lang.ref.WeakReference;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.TreeMap;
+
+/**
+ * Decodes swipes that start on a letter as Telex, in place of Gboard's own decoder.
+ *
+ * <p>What is a swipe is decided here, so that none gets lost: Gboard is told to start drawing the
+ * trail as soon as the finger has left its first key ({@link #start}), and the finished path does
+ * not go to its decoder ({@link #blockDispatch}). If Gboard does not play along, it gets the touch
+ * taken away at the end and the word is typed all the same.
+ */
+final class TelexSwipe {
+    /** Travel, in key widths (keys count as 1.15 high), for a swipe that Gboard sees as one too. */
+    private static final float MIN_TRAVEL = 0.5f;
+    /** The same if Gboard does not, so that an unsteady tap stays a tap. */
+    private static final float SURE_TRAVEL = 0.75f;
+    /** Enough if the finger is on another letter by then. */
+    private static final float NEXT_LETTER_TRAVEL = 0.6f;
+    /** A finger that has not moved this far for so long is on a long press and picks an accent. */
+    private static final float LEAVE_TRAVEL = 0.3f;
+    private static final long LEAVE_MS = 280;
+    private static final float CANCELLED_TRAVEL = 1.5f;
+    private static final long LOAD_WAIT_MS = 2500;
+    private static final long CHIPS_MS = 8000;
+    private static final int CHOICES = 3;
+
+    /** One finger, from a letter until it is lifted. */
+    private static final class Track {
+        final View view;
+        final int pointer;
+        final TelexDecoder.Layout layout;
+        final long downTime;
+        /** The key it began on, or -1 a little above the letters. */
+        final int first;
+        boolean onAnother;
+        /** Another finger was down already. Gboard has its own way with those. */
+        final boolean second;
+        float[] xs = new float[128];
+        float[] ys = new float[128];
+        int count;
+        float travel;
+        /** When it left the first key; 0 before. */
+        long leftAt;
+        /** Gboard treats it as a swipe. */
+        boolean started;
+        boolean ended;
+        boolean queued;
+        long queuedAt;
+
+        Track(View view, MotionEvent event, int index, TelexDecoder.Layout layout, int first) {
+            this.view = view;
+            this.first = first;
+            this.layout = layout;
+            pointer = event.getPointerId(index);
+            downTime = event.getEventTime();
+            second = index > 0 || event.getPointerCount() > 1;
+            add(event.getX(index), event.getY(index), downTime);
+        }
+
+        void add(MotionEvent event) {
+            int index = event.findPointerIndex(pointer);
+            if (index < 0) return;
+            for (int i = 0; i < event.getHistorySize(); i++) {
+                add(event.getHistoricalX(index, i), event.getHistoricalY(index, i),
+                        event.getHistoricalEventTime(i));
+            }
+            add(event.getX(index), event.getY(index), event.getEventTime());
+        }
+
+        private void add(float x, float y, long time) {
+            if (count == xs.length) {
+                xs = Arrays.copyOf(xs, count * 2);
+                ys = Arrays.copyOf(ys, count * 2);
+            }
+            xs[count] = x;
+            ys[count] = y;
+            count++;
+            travel = Math.max(travel, (float) Math.hypot(
+                    (x - xs[0]) / layout.keyWidth, 1.15f * (y - ys[0]) / layout.keyHeight));
+            if (leftAt == 0 && travel >= LEAVE_TRAVEL) leftAt = time;
+            if (!onAnother && travel >= NEXT_LETTER_TRAVEL && travel < SURE_TRAVEL) {
+                int letter = letterAt(layout, x, y, false);
+                onAnother = letter >= 0 && letter != first;
+            }
+        }
+
+        boolean isSwipe() {
+            if (started) return travel >= MIN_TRAVEL;
+            return (travel >= SURE_TRAVEL || onAnother) && leftAt - downTime <= LEAVE_MS;
+        }
+    }
+
+    /** The fingers of the current touch, in the order they came down. */
+    private static final List<Track> TRACKS = new ArrayList<>();
+    private static final ArrayDeque<Track> FINISHED = new ArrayDeque<>();
+    /** There was a swipe since the first finger came down, so Gboard must not decode any. */
+    private static boolean swiped;
+    private static boolean swallowing;
+
+    private static TelexDecoder.Layout layout;
+    private static WeakReference<View> layoutView = new WeakReference<>(null);
+    private static int layoutWidth;
+    private static int layoutHeight;
+    private static long layoutUntil;
+
+    private static String lastWord;
+    /** Deleted right after it was swiped: the same swipe should give something else. */
+    private static String rejected;
+    private static boolean loading;
+
+    // For the check report; never what was typed.
+    private static int done;
+    private static int forced;
+    private static int taken;
+    private static int empty;
+    private static final Map<String, Integer> MISSED = new TreeMap<>();
+    private static String refusal;
+
+    private TelexSwipe() {
+    }
+
+    static void preload() {
+        if (loading) return;
+        loading = true;
+        new Thread(TelexLexicon::load, "telex-lexicon").start();
+    }
+
+    static String status() {
+        return done + " words, " + forced + " started here, " + taken + " taken over, " + empty
+                + " without result, passed on " + MISSED;
+    }
+
+    /** Keeps the back gesture from taking swipes that begin at the edge of the letters. */
+    static void onLettersShown(View view) {
+        if (Build.VERSION.SDK_INT < 29 || !view.getSystemGestureExclusionRects().isEmpty()) return;
+        TelexDecoder.Layout keys = layoutOf(view);
+        if (keys == null) return;
+        int top = Math.max(0, Math.round(keys.y['q' - 'a'] - keys.keyHeight * 0.6f));
+        int bottom = Math.min(view.getHeight(),
+                Math.round(keys.y['m' - 'a'] + keys.keyHeight * 0.6f));
+        view.setSystemGestureExclusionRects(Collections.singletonList(
+                new Rect(0, top, view.getWidth(), bottom)));
+    }
+
+    /** Returns the event Gboard should see, or null to hide it from Gboard. */
+    static MotionEvent filter(View view, MotionEvent event) {
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            finishAll();
+            TRACKS.clear();
+            swiped = false;
+            swallowing = false;
+            if (KeyboardHost.isKeyArea(view)) onDown(view, event);
+            return swallowing ? null : event;
+        }
+        if (TRACKS.isEmpty() || TRACKS.get(0).view != view) return swallowing ? null : event;
+        for (Track track : TRACKS) if (!track.ended) track.add(event);
+        MotionEvent result = event;
+        switch (action) {
+            case MotionEvent.ACTION_POINTER_DOWN:
+                // The next finger is down before the last one is up, as in quick typing. Gboard
+                // types the letter under the first one now, if it did not move.
+                for (Track track : TRACKS) {
+                    if (!track.ended && !track.isSwipe()) separateFromLastWord(track);
+                }
+                follow(view, event);
+                break;
+            case MotionEvent.ACTION_POINTER_UP:
+            case MotionEvent.ACTION_UP:
+                int pointer = event.getPointerId(event.getActionIndex());
+                for (int i = 0; i < TRACKS.size(); i++) {
+                    Track track = TRACKS.get(i);
+                    if (!track.ended && track.pointer == pointer) result = end(i, event);
+                }
+                break;
+            case MotionEvent.ACTION_CANCEL:
+                for (Track track : TRACKS) {
+                    if (!track.ended && track.isSwipe() && track.travel >= CANCELLED_TRAVEL) {
+                        queue(track);
+                    }
+                    track.ended = true;
+                }
+                break;
+            default:
+                break;
+        }
+        return swallowing && result == event ? null : result;
+    }
+
+    private static MotionEvent end(int position, MotionEvent event) {
+        Track track = TRACKS.get(position);
+        track.ended = true;
+        if (!track.isSwipe()) {
+            separateFromLastWord(track);
+            return event;
+        }
+        // The word of a finger that came first is first, even if it is lifted last.
+        for (Track earlier : TRACKS.subList(0, position)) {
+            if (!earlier.ended && earlier.isSwipe()) queue(earlier);
+        }
+        queue(track);
+        if (track.started || swallowing) return event;
+        // To Gboard this was a tap or nothing. Without this it would type a letter as well.
+        taken++;
+        swallowing = true;
+        MotionEvent cancel = MotionEvent.obtain(event);
+        cancel.setAction(MotionEvent.ACTION_CANCEL);
+        return cancel;
+    }
+
+    /** Where Gboard decides if a swipe begins. Asked again for every movement until it does. */
+    static boolean start(boolean stock) {
+        boolean result = stock;
+        for (Track track : TRACKS) {
+            if (track.ended || track.started) continue;
+            if (stock) {
+                if (track.travel >= LEAVE_TRAVEL) track.started = true;
+            } else if (!track.second && track.isSwipe()) {
+                track.started = true;
+                forced++;
+                result = true;
+            }
+        }
+        return result;
+    }
+
+    /** Called where Gboard is about to send a swipe to its decoder. */
+    static boolean blockDispatch() {
+        for (Track track : TRACKS) {
+            if (track.queued || track.travel < MIN_TRAVEL) continue;
+            track.started = true;
+            if (track.ended) queue(track);
+            return true;
+        }
+        if (TRACKS.isEmpty() && refusal != null) {
+            MISSED.merge(refusal, 1, Integer::sum);
+            refusal = null;
+        }
+        return swiped;
+    }
+
+    private static void queue(Track finished) {
+        swiped = true;
+        if (finished.queued) return;
+        finished.queued = true;
+        finished.ended = true;
+        finished.queuedAt = SystemClock.uptimeMillis();
+        FINISHED.addLast(finished);
+        // Gboard sees the event after us, and has to be done with it first.
+        KeyboardHost.MAIN.post(TelexSwipe::finishAll);
+    }
+
+    private static void finishAll() {
+        while (!FINISHED.isEmpty()) {
+            Track next = FINISHED.peekFirst();
+            if (TelexLexicon.loaded() == null) {
+                preload();
+                if (SystemClock.uptimeMillis() - next.queuedAt < LOAD_WAIT_MS) {
+                    KeyboardHost.MAIN.postDelayed(TelexSwipe::finishAll, 30);
+                    return;
+                }
+                FINISHED.clear();
+                MISSED.merge("words not loaded", 1, Integer::sum);
+                return;
+            }
+            FINISHED.removeFirst();
+            try {
+                finish(next);
+            } catch (Throwable t) {
+                Diagnostics.error("swipe", t);
+            }
+        }
+    }
+
+    private static void onDown(View view, MotionEvent event) {
+        KeyboardHost.hideChips();
+        refusal = null;
+        InputMethodService service = service(view);
+        if (service == null) {
+            refusal = "no service";
+            return;
+        }
+        if (ExtrasSettings.swipeMode(service) == ExtrasSettings.SWIPE_OFF
+                || !KeyboardHost.isPlainText(service.getCurrentInputEditorInfo())) {
+            refusal = "off or special field";
+            lastWord = null;
+            return;
+        }
+        if (TelexLexicon.loaded() == null) preload();
+        layout = layoutOf(view);
+        if (layout == null) {
+            refusal = "keys not found";
+            lastWord = null;
+            return;
+        }
+        if (lastWord != null && isOnBackspace(event.getX(), event.getY())) {
+            String word = lastWord;
+            if (replaceLastWord(service, "")) {
+                rejected = word;
+                swallowing = true;
+                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                return;
+            }
+        }
+        follow(view, event);
+        if (TRACKS.isEmpty()) lastWord = null;
+    }
+
+    /** Follows the finger that just came down, if it is on a letter. */
+    private static void follow(View view, MotionEvent event) {
+        int index = event.getActionIndex();
+        int letter = letterAt(layout, event.getX(index), event.getY(index), false);
+        if (letter < 0 && letterAt(layout, event.getX(index), event.getY(index), true) < 0) return;
+        InputMethodService service = service(view);
+        if (service == null) return;
+        if (ExtrasSettings.swipeMode(service) == ExtrasSettings.SWIPE_AUTO
+                && !layout.vietnamese && !TypingLanguage.isVietnamese(service)) {
+            refusal = "other language";
+            return;
+        }
+        TRACKS.add(new Track(view, event, index, layout, letter));
+    }
+
+    private static InputMethodService service(View view) {
+        InputMethodService service = KeyboardHost.service(view);
+        return service == null ? KeyboardHost.lastService() : service;
+    }
+
+    /** Reading the keys takes reflection, and one keyboard is touched many times. */
+    private static TelexDecoder.Layout layoutOf(View view) {
+        long now = SystemClock.uptimeMillis();
+        if (layout == null || layoutView.get() != view || layoutWidth != view.getWidth()
+                || layoutHeight != view.getHeight() || now > layoutUntil) {
+            layout = KeyLayoutReader.read(view);
+            layoutView = new WeakReference<>(view);
+            layoutWidth = view.getWidth();
+            layoutHeight = view.getHeight();
+            // The same view can change its keys or language.
+            layoutUntil = now + 1500;
+        }
+        return layout;
+    }
+
+    /** Right of M, on the same row. */
+    private static boolean isOnBackspace(float x, float y) {
+        int m = 'm' - 'a';
+        return x > layout.x[m] + layout.keyWidth * 0.6f
+                && Math.abs(y - layout.y[m]) <= layout.keyHeight * 0.5f;
+    }
+
+    private static void finish(Track swipe) {
+        InputMethodService service = service(swipe.view);
+        InputConnection connection = service == null ? null : service.getCurrentInputConnection();
+        TelexDecoder decoder = TelexLexicon.loaded();
+        if (connection == null || decoder == null) {
+            MISSED.merge("no text field", 1, Integer::sum);
+            return;
+        }
+
+        connection.beginBatchEdit();
+        List<String> words;
+        try {
+            connection.finishComposingText();
+            CharSequence before = connection.getTextBeforeCursor(48, 0);
+            words = decode(service, decoder, swipe, before == null ? "" : before.toString());
+            if (words.isEmpty()) {
+                empty++;
+                return;
+            }
+            done++;
+            if (needsSpace(before)) connection.commitText(" ", 1);
+            EditorInfo info = service.getCurrentInputEditorInfo();
+            if (info != null && connection.getCursorCapsMode(info.inputType) != 0) {
+                for (int i = 0; i < words.size(); i++) words.set(i, capitalize(words.get(i)));
+            }
+            if (words.size() > 1 && words.get(0).equalsIgnoreCase(rejected)) {
+                words.add(words.remove(0));
+            }
+            rejected = null;
+            lastWord = words.get(0);
+            connection.commitText(lastWord, 1);
+        } finally {
+            connection.endBatchEdit();
+        }
+        if (ExtrasSettings.swipeChoices(service)) showChoices(swipe.view, service, words);
+    }
+
+    private static List<String> decode(
+            Context context, TelexDecoder decoder, Track swipe, String before) {
+        String[] tokens = before.trim().split("[^\\p{L}\\p{M}]+");
+        String previous = tokens.length == 0 ? null
+                : ExtrasSettings.normalize(tokens[tokens.length - 1]);
+        List<String> words = new ArrayList<>();
+        for (TelexDecoder.Candidate candidate
+                : decoder.decode(swipe.xs, swipe.ys, swipe.count, swipe.layout, previous,
+                        CHOICES + 3)) {
+            words.add(candidate.word);
+        }
+        if (!words.isEmpty()) {
+            String learned = ExtrasSettings.learnedPick(context, words.get(0));
+            if (learned != null && words.remove(learned)) words.add(0, learned);
+        }
+        return words;
+    }
+
+    private static void showChoices(View view, InputMethodService service, List<String> words) {
+        List<String> others = new ArrayList<>(
+                words.subList(1, Math.min(words.size(), CHOICES + 1)));
+        List<String> labels = new ArrayList<>(others);
+        labels.add("Aa");
+        labels.add("");
+        List<String> icons = new ArrayList<>(Collections.nCopies(labels.size(), null));
+        icons.set(icons.size() - 1, PanelIcons.CLOSE);
+        KeyboardHost.showChips(view, labels, icons, CHIPS_MS, position -> {
+            if (position < others.size()) {
+                String guessed = lastWord;
+                String chosen = others.get(position);
+                if (replaceLastWord(service, chosen) && mayLearn(service)) {
+                    ExtrasSettings.recordPick(service, guessed, chosen);
+                }
+            } else if (position == others.size()) {
+                String word = lastWord;
+                if (word == null) return;
+                String lower = word.toLowerCase(Locale.ROOT);
+                replaceLastWord(service, word.equals(lower) ? capitalize(word) : lower);
+                showChoices(view, service, words);
+            } else {
+                replaceLastWord(service, "");
+            }
+        });
+    }
+
+    private static boolean mayLearn(InputMethodService service) {
+        EditorInfo info = service.getCurrentInputEditorInfo();
+        return info != null
+                && (info.imeOptions & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) == 0;
+    }
+
+    private static boolean replaceLastWord(InputMethodService service, String replacement) {
+        InputConnection connection = service.getCurrentInputConnection();
+        if (connection == null || !endsWithLastWord(connection)) return false;
+        connection.beginBatchEdit();
+        try {
+            connection.finishComposingText();
+            connection.deleteSurroundingText(lastWord.length(), 0);
+            if (!replacement.isEmpty()) connection.commitText(replacement, 1);
+        } finally {
+            connection.endBatchEdit();
+        }
+        lastWord = replacement.isEmpty() ? null : replacement;
+        return true;
+    }
+
+    /** Tapping a letter right after a swiped word starts a new word. Before Gboard types it. */
+    private static void separateFromLastWord(Track tapped) {
+        if (lastWord == null || tapped.first < 0) {
+            lastWord = null;
+            return;
+        }
+        InputMethodService service = service(tapped.view);
+        InputConnection connection = service == null ? null : service.getCurrentInputConnection();
+        if (connection != null && endsWithLastWord(connection)) connection.commitText(" ", 1);
+        lastWord = null;
+    }
+
+    private static boolean endsWithLastWord(InputConnection connection) {
+        if (lastWord == null) return false;
+        CharSequence before = connection.getTextBeforeCursor(lastWord.length(), 0);
+        return before != null && lastWord.contentEquals(before);
+    }
+
+    static boolean needsSpace(CharSequence before) {
+        if (before == null || before.length() == 0) return false;
+        char last = before.charAt(before.length() - 1);
+        return !Character.isWhitespace(last) && "([{<\"'\u201C\u2018/@#-_".indexOf(last) < 0;
+    }
+
+    static String capitalize(String word) {
+        return word.isEmpty() ? word
+                : word.substring(0, 1).toUpperCase(Locale.ROOT) + word.substring(1);
+    }
+
+    /**
+     * The letter whose part of the keyboard this is, or -1. The gaps between the keys belong to
+     * the nearest one, like the empty space beside A and L. With {@code above}, so does most of the
+     * number row: a tap there is a number, but a swipe that begins there was aimed too high.
+     */
+    static int letterAt(TelexDecoder.Layout keys, float x, float y, boolean above) {
+        float width = (keys.x['p' - 'a'] - keys.x['q' - 'a']) / 9;
+        float height = (keys.y['z' - 'a'] - keys.y['q' - 'a']) / 2;
+        int best = -1;
+        float bestDistance = Float.MAX_VALUE;
+        for (int i = 0; i < 26; i++) {
+            float dx = Math.abs(x - keys.x[i]) / width;
+            float dy = Math.abs(y - keys.y[i]) / height;
+            boolean outer = i == 0 && x < keys.x[i] || i == 'l' - 'a' && x > keys.x[i];
+            boolean high = above && y < keys.y[i] && keys.y[i] < keys.y[0] - height / 2;
+            if (dx > (outer ? 1.05f : 0.56f) || dy > (high ? 0.95f : 0.56f)) continue;
+            float distance = dx * dx + dy * dy;
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                best = i;
+            }
+        }
+        return best;
+    }
+
+    static void reset() {
+        TRACKS.clear();
+        swallowing = false;
+        FINISHED.clear();
+    }
+}

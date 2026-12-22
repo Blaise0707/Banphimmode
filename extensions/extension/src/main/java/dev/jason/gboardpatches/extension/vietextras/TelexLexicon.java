@@ -1,0 +1,52 @@
+package dev.jason.gboardpatches.extension.vietextras;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/** Unpacks {@link TelexLexiconData}. Takes a moment, so call it off the main thread. */
+final class TelexLexicon {
+    private static volatile TelexDecoder decoder;
+
+    private TelexLexicon() {
+    }
+
+    /** Null until {@link #load()} has finished. */
+    static TelexDecoder loaded() {
+        return decoder;
+    }
+
+    static synchronized TelexDecoder load() {
+        if (decoder != null) return decoder;
+        List<String> words = new ArrayList<>();
+        List<Float> costs = new ArrayList<>();
+        read(TelexLexiconData.VIETNAMESE, words, costs);
+        int vietnamese = words.size();
+        read(TelexLexiconData.ENGLISH, words, costs);
+
+        String pairs = String.join("", TelexLexiconData.PAIRS);
+        int[][] followers = new int[vietnamese][];
+        int position = 0;
+        for (int i = 0; i < vietnamese; i++) {
+            followers[i] = new int[pairs.charAt(position++) - 0x100];
+            for (int j = 0; j < followers[i].length; j++) {
+                followers[i][j] = pairs.charAt(position++) - 0x100;
+            }
+        }
+        float[] priors = new float[costs.size()];
+        for (int i = 0; i < priors.length; i++) priors[i] = costs.get(i);
+        decoder = new TelexDecoder(words.toArray(new String[0]), priors, vietnamese, followers);
+        return decoder;
+    }
+
+    /** Entries are "word", a space, then one character holding the cost. */
+    private static void read(String[] chunks, List<String> words, List<Float> costs) {
+        String text = String.join("", chunks);
+        int start = 0;
+        while (start < text.length()) {
+            int space = text.indexOf(' ', start);
+            words.add(text.substring(start, space));
+            costs.add((text.charAt(space + 1) - 33) / 5f);
+            start = space + 2;
+        }
+    }
+}

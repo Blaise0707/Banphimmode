@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-22T11:21:24",
-  "description": "\n### Tính năng mới\n\n* **Tự thêm viền trắng cho sticker**, áp dụng cho cả sticker đã có. Ảnh gốc giữ nguyên, tắt được trong cài đặt. Sticker có sẵn viền và ảnh động thì bỏ qua.\n\n### Sửa lỗi\n\n* Nút sticker trên thanh emoji không còn đè lên nút gần đây, và không mất khi chuyển từ GIF về emoji.\n* Khung sticker tự đóng khi ẩn bàn phím. Cảm biến lắc cũng tắt ngay lúc đó cho đỡ hao pin.\n* Sticker không bị nuốt khi app chat làm mới ô nhập đúng lúc đang gửi.\n* Bấm Shift rồi vuốt thì từ được viết hoa.\n* Đang tìm kiếm trong bàn phím (emoji, GIF) thì từ vuốt không còn rơi vào khung chat phía sau.\n* Khung emoji cao theo khi bàn phím chữ được chỉnh cao lên.\n* Gõ tắt nhận cả cụm đứng sau dấu ngoặc hoặc dấu nháy.\n* Vuốt lại một từ đã xoá từ lâu không còn ra từ khác.\n\n### Mượt hơn\n\n* Dò màu bàn phím chạy ở luồng nền, không chen vào lúc bắt đầu vuốt.\n* Bớt quét giao diện khi lướt emoji, và bớt hỏi app khi gõ từng chữ.\n\n",
-  "download_url": "https://github.com/Blaise0707/Banphimmode/releases/download/v5.2.1/gboard-viet-5.2.1.mpp",
+  "created_at": "2026-12-22T12:52:47",
+  "description": "\n### Thay đổi\n\n* Viền trắng không còn tự thêm cho mọi sticker. Nhấn giữ sticker rồi bấm nút khung viền để thêm hoặc bỏ, chọn được nhiều cái một lúc.\n* Sticker từ ảnh chữ nhật tự bo tròn góc. Ảnh gốc giữ nguyên, ảnh động bỏ qua.\n\n### Sửa lỗi\n\n* **Bàn phím nổi**: khung sticker mở đúng trên bàn phím, không còn phủ kín màn hình, và đi theo khi kéo bàn phím.\n* **Xoay ngang**: khung sticker và khung emoji vừa đúng chiều cao, ô sticker tự nhỏ lại để thấy được nhiều hàng.\n* **Chia đôi**: vuốt nhận đúng cả hai phím G và hai phím V.\n* Đổi chế độ (thường, một tay, nổi, chia đôi, xoay ngang) không còn để lại kích thước của chế độ trước.\n* Mở sticker từ menu của bàn phím không còn bị phủ kín màn hình.\n* Nút sticker trên thanh emoji tự ẩn khi thanh quá hẹp, thay vì đè lên nút khác.\n* Bảng nút của hàng trên cùng hiện đúng chỗ khi bàn phím đang nổi.\n\n",
+  "download_url": "https://github.com/Blaise0707/Banphimmode/releases/download/v5.2.3/gboard-viet-5.2.3.mpp",
   "signature_download_url": "",
-  "version": "5.2.1"
+  "version": "5.2.3"
 }

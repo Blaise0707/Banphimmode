@@ -1,4 +1,4 @@
-# Gboard Viet+ ban 16 cua FINN: ban mod cua jasonwu1994 + vuot Telex, sticker, go tat, lac hoan tac.
+# Gboard Viet+ ban 17 cua FINN: ban mod cua jasonwu1994 + vuot Telex, sticker, go tat, lac hoan tac.
 # Goc: https://github.com/jasonwu1994/Gboard-patches (GPLv3), khoa o commit ben duoi.
 # Phan PATCH la file gboard-viet.patch nen xz + base64.
 name: Build Gboard Viet
@@ -599,7 +599,29 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.MORPHE_PACKAGES_TOKEN || github.token }}
         run: |
           chmod +x gradlew
-          ./gradlew :patches:buildAndroid --stacktrace
+          set -o pipefail
+          # Downloads fail now and then, and that is no reason to give up.
+          for try in 1 2 3; do
+            ./gradlew :patches:buildAndroid 2>&1 | tee ../build.log && exit 0
+            echo "Lan $try hong, doi mot chut roi thu lai"
+            sleep $((try * 20))
+          done
+          exit 1
+      # What failed, on the page of this run and in the branch "build-log".
+      - name: Report
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir report
+          [ -f build.log ] || echo "Hong truoc buoc Build" > build.log
+          { grep -nE -A14 'What went wrong|: error:|^e: |^> Task .* FAILED' build.log || tail -60 build.log; } | head -200 > report/loi.txt
+          { echo '```'; cat report/loi.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          cd report
+          git init -q -b build-log
+          git add loi.txt
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -qm "Loi build lan ${{ github.run_number }}"
+          git push -qf "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" build-log
       - uses: actions/checkout@v5
         with:
           path: pub

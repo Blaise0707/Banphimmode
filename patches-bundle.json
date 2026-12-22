@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-22T12:52:47",
-  "description": "\n### Thay đổi\n\n* Viền trắng không còn tự thêm cho mọi sticker. Nhấn giữ sticker rồi bấm nút khung viền để thêm hoặc bỏ, chọn được nhiều cái một lúc.\n* Sticker từ ảnh chữ nhật tự bo tròn góc. Ảnh gốc giữ nguyên, ảnh động bỏ qua.\n\n### Sửa lỗi\n\n* **Bàn phím nổi**: khung sticker mở đúng trên bàn phím, không còn phủ kín màn hình, và đi theo khi kéo bàn phím.\n* **Xoay ngang**: khung sticker và khung emoji vừa đúng chiều cao, ô sticker tự nhỏ lại để thấy được nhiều hàng.\n* **Chia đôi**: vuốt nhận đúng cả hai phím G và hai phím V.\n* Đổi chế độ (thường, một tay, nổi, chia đôi, xoay ngang) không còn để lại kích thước của chế độ trước.\n* Mở sticker từ menu của bàn phím không còn bị phủ kín màn hình.\n* Nút sticker trên thanh emoji tự ẩn khi thanh quá hẹp, thay vì đè lên nút khác.\n* Bảng nút của hàng trên cùng hiện đúng chỗ khi bàn phím đang nổi.\n\n",
-  "download_url": "https://github.com/Blaise0707/Banphimmode/releases/download/v5.2.3/gboard-viet-5.2.3.mpp",
+  "created_at": "2026-12-22T16:32:02",
+  "description": "\n### Tính năng mới\n\n* **Giữ phím cách để di con trỏ**, kéo lên xuống trái phải được như iPhone.\n* **Giữ phím phẩy để đổi ngôn ngữ.** Nút quả địa cầu thay chỗ nút emoji.\n* **Tự sửa ưo thành ươ**: gõ `dduwojc` ra **được**, `nguwoif` ra **người**. Vuốt cũng vậy.\n* **Kéo dài chữ vẫn giữ dấu**: `bawnggggg` ra **bănggggg**, `quasaaa` ra **quáaaa**. Từ tiếng Anh không bị ảnh hưởng.\n* **Vuốt đoán theo từ đứng trước**: 114 nghìn cặp tiếng Việt hay đi cùng nhau. Thử trên 20 nghìn từ trong câu chat, số từ ra sai giảm gần 1/5.\n\n### Thay đổi\n\n* **Bỏ 40 bản vá không dùng tới** của bản gốc. Còn lại bảng nhớ tạm, chia đôi bàn phím, di con trỏ và phần của Gboard Việt+. Bàn phím phải chạy ít mã hơn mỗi lần vẽ và bấm phím.\n\n### Sửa lỗi\n\n* Nút sticker trên thanh emoji nằm đúng giữa ô tìm kiếm và nút gần đây, không còn đè lên chữ \"Tìm kiếm\" khi ô tìm kiếm phình ra.\n* Đang giữ phím cách mà ngón khác chạm vào chữ thì không còn bị tính là vuốt từ.\n\n",
+  "download_url": "https://github.com/Blaise0707/Banphimmode/releases/download/v5.3.0/gboard-viet-5.3.0.mpp",
   "signature_download_url": "",
-  "version": "5.2.3"
+  "version": "5.3.0"
 }

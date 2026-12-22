@@ -2,6 +2,7 @@ package dev.jason.gboardpatches.extension.vietextras;
 
 import android.content.Context;
 import android.content.ContextWrapper;
+import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
@@ -37,6 +38,7 @@ import java.util.function.IntConsumer;
 
 import dev.jason.gboardpatches.extension.settings.GboardPatchesFeatureAvailability;
 import dev.jason.gboardpatches.extension.settings.GboardPatchesSettings;
+import dev.jason.gboardpatches.extension.toprowswipe.GboardTopRowFloatingPanelRuntime;
 
 /** Tracks the visible key area and provides popup helpers. Main thread only. */
 final class KeyboardHost {
@@ -49,6 +51,11 @@ final class KeyboardHost {
     private static final int SAMPLE_MS = 350;
     private static final int SAMPLE_TRIES = 8;
     private static final String KEY_LETTERS = "letters_";
+    private static final String KEY_TARGET = "target_";
+    private static final String FLOATING = "floating";
+    /** Sizes below which something is no key area. A floating or sideways one can be small. */
+    private static final int LEAST_HEIGHT_DP = 90;
+    private static final int LEAST_WIDTH_DP = 160;
 
     private static Frame letters;
     /** From an earlier run, so good enough until the letters have been seen again. */
@@ -56,8 +63,15 @@ final class KeyboardHost {
     /** Size and place of the keys that {@link #letters} was measured with. */
     private static int seenHeight;
     private static int seenY;
-    /** What Gboard calculated as the height of the letter keys. */
-    private static int lettersTarget;
+    /** The mode that {@link #letters} belongs to. */
+    private static String lettersMode = "";
+    /** Height that Gboard calculated for the letter keys, for each {@link #family}. */
+    private static final Map<String, Integer> LETTER_TARGETS = new HashMap<>();
+    /** How the keyboard was arranged in the last frame; see {@link #modeOf}. */
+    private static String mode = "";
+    private static WeakReference<View> floatingAsked = new WeakReference<>(null);
+    private static int floatingAt;
+    private static boolean floating;
     private static int sampleTries;
     private static Watcher watcher;
     /** Until when a feature counts as missing; MAX_VALUE for one that is there. */
@@ -72,6 +86,8 @@ final class KeyboardHost {
     /** When to look at a view again; MAX_VALUE once it was found to have letters. */
     private static final Map<View, Long> LETTERS = new WeakHashMap<>();
     private static final Runnable SAMPLE = KeyboardHost::sampleTheme;
+    private static final Map<String, String> toSave = new HashMap<>();
+    private static final Runnable SAVE = () -> attempt("save", KeyboardHost::save);
     private static EditorInfo shownFor;
     private static boolean updateQueued;
     private static PopupWindow chips;
@@ -104,9 +120,103 @@ final class KeyboardHost {
                     : new Frame(x, width, top + by, keysTop + by, bottom + by, now);
         }
 
+        /** A floating keyboard moves, so only its sizes are worth remembering. */
+        Frame around(View keys) {
+            int[] origin = new int[2];
+            keys.getLocationInWindow(origin);
+            return new Frame(origin[0], shownWidth(keys), origin[1] - (keysTop - top), origin[1],
+                    origin[1] + shownHeight(keys), keys.getRootView().getHeight());
+        }
+
         int height() {
             return bottom - top;
         }
+
+        boolean sameSize(Frame other) {
+            return width == other.width && height() == other.height()
+                    && keysTop - top == other.keysTop - other.top;
+        }
+
+        boolean samePlace(Frame other) {
+            return x == other.x && top == other.top;
+        }
+    }
+
+    // Modes
+
+    static boolean isSideways(View view) {
+        return view.getResources().getConfiguration().orientation
+                == Configuration.ORIENTATION_LANDSCAPE;
+    }
+
+    /**
+     * Whether the keyboard floats above the app. Apps are not told of a floating keyboard, which
+     * confirms what its name says; so a docked one is never taken for floating.
+     */
+    static boolean isFloating(View keys) {
+        View base = KeyboardParts.base(keys);
+        if (base != null ? KeyboardParts.isDocked(base)
+                : keys.getWidth() > screenWidth(keys) * 0.9f) {
+            return false;
+        }
+        int[] origin = new int[2];
+        keys.getLocationInWindow(origin);
+        int at = origin[1] * 31 + keys.getHeight();
+        if (floatingAsked.get() != keys || floatingAt != at) {
+            floating = keyboardTop(keys) < 0;
+            floatingAsked = new WeakReference<>(keys);
+            floatingAt = at;
+        }
+        return floating;
+    }
+
+    /** Known also while Gboard is still measuring, when places are not. */
+    private static String family(View view) {
+        View base = KeyboardParts.base(view);
+        return (isSideways(view) ? "side" : "up")
+                + (base == null || KeyboardParts.isDocked(base) ? "" : "_" + FLOATING);
+    }
+
+    /**
+     * Upright or sideways, floating, or how wide: one-handed keys are narrower. Everything that
+     * was measured or changed in one mode is wrong in another.
+     */
+    static String modeOf(View keys) {
+        return isFloating(keys) ? (isSideways(keys) ? "side_" : "up_") + FLOATING
+                : (isSideways(keys) ? "side_" : "up_") + keys.getWidth();
+    }
+
+    private static void modeChanged() {
+        hidden();
+        EmojiBar.removeAll();
+        TelexSwipe.modeChanged();
+        GboardTopRowFloatingPanelRuntime.dismiss();
+        LETTERS.clear();
+        if (watcher != null) watcher.window.invalidate();
+    }
+
+    static String describeMode() {
+        View anchor = anchor();
+        View base = anchor == null ? null : KeyboardParts.base(anchor);
+        return mode + (anchor == null ? "" : " base " + (base == null ? "not found"
+                : KeyboardParts.tag(base) + " " + base.getWidth() + "x" + base.getHeight())
+                + " part " + KeyboardParts.part(anchor) + " above " + KeyboardParts.above(anchor));
+    }
+
+    static String describeTargets() {
+        return LETTER_TARGETS.toString();
+    }
+
+    private static int screenWidth(View view) {
+        return view.getResources().getDisplayMetrics().widthPixels;
+    }
+
+    static int shownWidth(View keys) {
+        return Math.round(keys.getWidth() * KeyboardParts.scaleX(keys));
+    }
+
+    static int shownHeight(View keys) {
+        return Math.round(keys.getHeight() * KeyboardParts.scaleY(keys));
     }
 
     private KeyboardHost() {
@@ -116,74 +226,109 @@ final class KeyboardHost {
         return anchorRef.get();
     }
 
-    /** The letter keyboard as last seen, also while a menu or another panel covers it. */
+    /**
+     * Where the keyboard is: the letter keyboard as last seen, also while a menu or another panel
+     * covers it. A floating one is always looked at anew.
+     */
     static Frame frame() {
         View anchor = anchor();
         if (anchor != null && isKeyArea(anchor)) {
-            if (isLetters(anchor)) seeLetters(anchor);
-            else if (letterFrame(anchor) == null) return measure(anchor);
+            // Right after turning the phone the keys still have their old sizes.
+            if (isLetters(anchor) && modeOf(anchor).equals(mode)) seeLetters(anchor);
+            Frame known = isFloating(anchor) ? null : letterFrame(anchor);
+            return known == null ? measure(anchor) : known;
         }
-        return letters == null || anchor == null ? letters : letters.inWindowOf(anchor);
+        View window = watcher == null ? null : watcher.window;
+        if (window == null) return null;
+        boolean known = letters != null && lettersMode.equals(mode)
+                && letters.x + letters.width <= window.getWidth();
+        if (known && !mode.endsWith(FLOATING)) return letters.inWindowOf(window);
+        int[] bounds = KeyboardParts.bounds(window);
+        if (bounds == null || bounds[3] < dp(window, LEAST_HEIGHT_DP)) return null;
+        int toolbar = known ? letters.keysTop - letters.top : dp(window, STRIP_DP);
+        return new Frame(bounds[0], bounds[2], bounds[1],
+                bounds[1] + Math.min(toolbar, bounds[3] / 2), bounds[1] + bounds[3],
+                window.getHeight());
     }
 
-    /** The letter keyboard in the window of this view, or null if it has never been seen. */
+    /** The letter keyboard in the mode of this view, or null if it has never been seen in it. */
     static Frame letterFrame(View view) {
-        if (letters == null || letters.width != view.getWidth()) {
-            Frame saved = loadLetters(view);
+        String wanted = modeOf(view);
+        if (letters == null || !lettersMode.equals(wanted)) {
+            Frame saved = loadLetters(view, wanted);
             if (saved == null) return null;
             letters = saved;
+            lettersMode = wanted;
             lettersFromDisk = true;
         }
-        return letters.inWindowOf(view);
+        return isFloating(view) ? letters.around(view) : letters.inWindowOf(view);
     }
 
-    /** Height Gboard gives the letter keys on a screen this wide, or 0 if not known yet. */
-    static int lettersTarget(Context context) {
-        if (letters == null) {
+    /** Height Gboard gives the letter keys in the mode of this view, or 0 if not known yet. */
+    static int lettersTarget(View view) {
+        String family = family(view);
+        Integer known = LETTER_TARGETS.get(family);
+        if (known == null) {
             try {
-                String[] saved = ExtrasSettings.prefs(context).getString(KEY_LETTERS
-                        + context.getResources().getDisplayMetrics().widthPixels, "").split(",");
-                return saved.length == 5 ? Integer.parseInt(saved[4]) : 0;
+                known = Integer.parseInt(ExtrasSettings.prefs(view.getContext())
+                        .getString(KEY_TARGET + family, "0"));
             } catch (RuntimeException e) {
-                return 0;
+                known = 0;
             }
+            LETTER_TARGETS.put(family, known);
         }
-        return letters.width == context.getResources().getDisplayMetrics().widthPixels
-                ? lettersTarget : 0;
+        return known;
     }
 
     /** Cheap if nothing moved. True if there was something new. */
     private static boolean seeLetters(View keys) {
+        String now = modeOf(keys);
         int[] origin = new int[2];
         keys.getLocationInWindow(origin);
-        int y = keys.getRootView().getHeight() - origin[1];
-        if (letters != null && !lettersFromDisk && letters.width == keys.getWidth()
+        int y = isFloating(keys) ? 0 : keys.getRootView().getHeight() - origin[1];
+        if (letters != null && !lettersFromDisk && lettersMode.equals(now)
+                && letters.width == shownWidth(keys)
                 && seenHeight == keys.getHeight() && seenY == y) {
             return false;
         }
         letters = measure(keys);
+        lettersMode = now;
         lettersFromDisk = false;
         seenHeight = keys.getHeight();
         seenY = y;
-        Integer target = PanelHeight.target(keys);
-        lettersTarget = target == null ? letters.bottom - letters.keysTop : target;
-        ExtrasSettings.prefs(keys.getContext()).edit().putString(KEY_LETTERS + letters.width,
-                letters.x + "," + (letters.window - letters.top) + ","
-                        + (letters.window - letters.keysTop) + ","
-                        + (letters.window - letters.bottom) + "," + lettersTarget).apply();
+        Integer calculated = PanelHeight.target(keys);
+        int target = calculated == null ? keys.getHeight() : calculated;
+        LETTER_TARGETS.put(family(keys), target);
+        toSave.put(KEY_LETTERS + now, letters.x + "," + letters.width + ","
+                + (letters.window - letters.top) + "," + (letters.window - letters.keysTop) + ","
+                + (letters.window - letters.bottom));
+        toSave.put(KEY_TARGET + family(keys), String.valueOf(target));
+        // Not for every step while the size is being changed.
+        MAIN.removeCallbacks(SAVE);
+        MAIN.postDelayed(SAVE, SAMPLE_MS);
         return true;
     }
 
-    private static Frame loadLetters(View view) {
+    private static void save() {
+        InputMethodService service = lastService();
+        if (service == null || toSave.isEmpty()) return;
+        SharedPreferences.Editor editor = ExtrasSettings.prefs(service).edit();
+        for (Map.Entry<String, String> entry : toSave.entrySet()) {
+            editor.putString(entry.getKey(), entry.getValue());
+        }
+        toSave.clear();
+        editor.apply();
+    }
+
+    private static Frame loadLetters(View view, String mode) {
         try {
             String[] saved = ExtrasSettings.prefs(view.getContext())
-                    .getString(KEY_LETTERS + view.getWidth(), "").split(",");
+                    .getString(KEY_LETTERS + mode, "").split(",");
             if (saved.length != 5) return null;
             int window = view.getRootView().getHeight();
-            lettersTarget = Integer.parseInt(saved[4]);
-            return new Frame(Integer.parseInt(saved[0]), view.getWidth(),
-                    window - Integer.parseInt(saved[1]), window - Integer.parseInt(saved[2]),
-                    window - Integer.parseInt(saved[3]), window);
+            return new Frame(Integer.parseInt(saved[0]), Integer.parseInt(saved[1]),
+                    window - Integer.parseInt(saved[2]), window - Integer.parseInt(saved[3]),
+                    window - Integer.parseInt(saved[4]), window);
         } catch (RuntimeException e) {
             return null;
         }
@@ -197,8 +342,8 @@ final class KeyboardHost {
             return checked == Long.MAX_VALUE;
         }
         boolean list = KeyLayoutReader.hasList(view);
-        boolean result = !list
-                && (KeyLayoutReader.read(view) != null || KeyLayoutReader.hasTypingKeys(view));
+        boolean result = !list && (KeyLayoutReader.countLetters(view) >= 8
+                || KeyLayoutReader.hasTypingKeys(view));
         // The keys get their letters a moment after the view shows up, so ask again soon. A panel
         // with a list stays one, and going through all its emoji would cost frames.
         LETTERS.put(view, result ? Long.MAX_VALUE : now + (list ? 5000 : 50));
@@ -226,16 +371,37 @@ final class KeyboardHost {
     static Frame measure(View keys) {
         int[] origin = new int[2];
         keys.getLocationInWindow(origin);
+        int x = origin[0];
+        int y = origin[1];
+        int width = shownWidth(keys);
         int top = keyboardTop(keys);
-        int toolbar = top < 0 ? 0 : origin[1] - top;
-        if (toolbar < dp(keys, 24)) toolbar = dp(keys, STRIP_DP);
+        int above = KeyboardParts.above(keys);
+        int toolbar = top < 0 ? above : y - top;
+        if (toolbar < dp(keys, 24)) toolbar = above >= 0 ? above : dp(keys, STRIP_DP);
         // Search results can make the toolbar higher for a while.
-        if (letters != null && !lettersFromDisk && letters.width == keys.getWidth()
-                && seenHeight == keys.getHeight()) {
+        if (letters != null && !lettersFromDisk && letters.width == width
+                && seenHeight == keys.getHeight() && lettersMode.equals(modeOf(keys))) {
             toolbar = Math.min(toolbar, letters.keysTop - letters.top);
         }
-        return new Frame(origin[0], keys.getWidth(), origin[1] - toolbar, origin[1],
-                origin[1] + keys.getHeight(), keys.getRootView().getHeight());
+        View holder = KeyboardParts.holder(keys);
+        if (holder != null && width < shownWidth(holder) * 0.7f) {
+            // One half of the keys.
+            holder.getLocationInWindow(origin);
+            x = origin[0];
+            width = shownWidth(holder);
+        }
+        return new Frame(x, width, y - toolbar, y, y + shownHeight(keys),
+                keys.getRootView().getHeight());
+    }
+
+    /** Top of the toolbar above these keys, in their window. */
+    static int toolbarTop(View keys) {
+        int top = keyboardTop(keys);
+        if (top >= 0) return top;
+        int above = KeyboardParts.above(keys);
+        int[] origin = new int[2];
+        keys.getLocationInWindow(origin);
+        return origin[1] - (above >= 0 ? above : dp(keys, 56));
     }
 
     private static void sampleTheme() {
@@ -332,18 +498,36 @@ final class KeyboardHost {
                     if (++emptyFrames == 20) Diagnostics.window(window, "no keys found");
                 } else {
                     emptyFrames = 0;
+                    String now = modeOf(view);
+                    if (!now.equals(mode)) {
+                        boolean first = mode.isEmpty();
+                        mode = now;
+                        if (!first) {
+                            // Sizes from before must not be drawn even once.
+                            boolean restored = PanelHeight.restoreAll(true);
+                            MAIN.post(() -> attempt("mode", KeyboardHost::modeChanged));
+                            if (restored) return false;
+                        }
+                    }
                 }
-                if (view != null && !isLetters(view)
+                boolean typing = view != null && isLetters(view);
+                // The letters share their containers with the panels.
+                if (typing && PanelHeight.restoreAll(false)) return false;
+                if (view != null && !typing
                         && has(view.getContext(), ExtrasSettings.FEATURE_STICKERS)
                         && PanelHeight.onPreDraw(view)) {
                     return false;
                 }
-                if (view != null && anchor == view && isLetters(view) && seeLetters(view)) {
+                if (typing && seeLetters(view) && anchor == view) {
+                    if (has(view.getContext(), ExtrasSettings.FEATURE_SWIPE)) {
+                        TelexSwipe.onLettersShown(view);
+                    }
                     sampleTries = 0;
                     MAIN.removeCallbacks(SAMPLE);
                     MAIN.postDelayed(SAMPLE, SAMPLE_MS);
                 }
                 EmojiBar.onFrame();
+                if (view != null) StickerPanel.follow(view);
                 boolean stale = anchor != view || view != null && shownFor != editorInfo(view);
                 if (stale && !updateQueued) {
                     // Windows must not be added or removed in the middle of a traversal.
@@ -395,7 +579,7 @@ final class KeyboardHost {
             if (isKeyArea(view) && view.getAlpha() > 0.01f) FOUND.add(view);
             return;
         }
-        if (view.getHeight() < dp(view, 130) || !(view instanceof ViewGroup)) return;
+        if (view.getHeight() < dp(view, LEAST_HEIGHT_DP) || !(view instanceof ViewGroup)) return;
         ViewGroup group = (ViewGroup) view;
         for (int i = 0; i < group.getChildCount(); i++) {
             collectKeyAreas(group.getChildAt(i), depth + 1);
@@ -512,13 +696,20 @@ final class KeyboardHost {
         return result;
     }
 
-    /** The suggestion strip and key popups are SoftKeyboardViews too; only the key area is this big. */
+    /** The toolbar and key popups are SoftKeyboardViews too. */
     static boolean isKeyArea(View view) {
-        return view.isAttachedToWindow()
-                && view.isShown()
-                && view.getWindowVisibility() == View.VISIBLE
-                && view.getHeight() >= dp(view, 130)
-                && view.getWidth() >= view.getResources().getDisplayMetrics().widthPixels * 0.6f;
+        if (!view.isAttachedToWindow() || !view.isShown()
+                || view.getWindowVisibility() != View.VISIBLE) {
+            return false;
+        }
+        int part = KeyboardParts.part(view);
+        if (part == KeyboardParts.HEADER) return false;
+        if (part == KeyboardParts.BODY) {
+            return view.getHeight() >= dp(view, LEAST_HEIGHT_DP)
+                    && view.getWidth() >= dp(view, LEAST_WIDTH_DP);
+        }
+        // Without a name only the size is left. Nothing else is this big.
+        return view.getHeight() >= dp(view, 130) && view.getWidth() >= screenWidth(view) * 0.6f;
     }
 
     static InputMethodService service(View view) {
@@ -551,6 +742,8 @@ final class KeyboardHost {
     private static View textField(View view, int[] left) {
         if (view.getVisibility() != View.VISIBLE || left[0]-- <= 0) return null;
         if (view instanceof EditText) {
+            // Sideways, Android can show the text of the app itself above the keys.
+            if (view.getId() == android.R.id.inputExtractEditText) return null;
             // One that is there but cannot be seen must not switch swiping off.
             return view.getWidth() > dp(view, 60) && view.getHeight() > dp(view, 16)
                     && view.getAlpha() > 0.1f && view.getGlobalVisibleRect(new Rect()) ? view : null;

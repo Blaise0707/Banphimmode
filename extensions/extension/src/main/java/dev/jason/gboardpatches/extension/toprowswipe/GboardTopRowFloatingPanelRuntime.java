@@ -34,6 +34,7 @@ import java.util.Collections;
 import java.util.List;
 
 import dev.jason.gboardpatches.extension.settings.GboardPatchesIcons;
+import dev.jason.gboardpatches.extension.vietextras.KeyboardParts;
 
 /**
  * Floating custom-actions panel mounted inside the active IME window's inputArea.
@@ -559,6 +560,12 @@ public final class GboardTopRowFloatingPanelRuntime {
         if (host == null || host.getHeight() <= 0 || host.getWidth() <= 0) {
             return new PanelBounds(0, ViewGroup.LayoutParams.MATCH_PARENT);
         }
+        // A floating keyboard is neither wide nor at the bottom, and the rest of the window
+        // belongs to the app.
+        int[] floating = KeyboardParts.floatingBounds(host);
+        if (floating != null && floating[2] > 0 && floating[3] > 0) {
+            return new PanelBounds(floating[1], floating[3], floating[0], floating[2]);
+        }
         int[] hostLocation = new int[2];
         host.getLocationOnScreen(hostLocation);
         Context context = host.getContext();
@@ -614,10 +621,18 @@ public final class GboardTopRowFloatingPanelRuntime {
     static final class PanelBounds {
         final int topMarginPx;
         final int heightPx;
+        final int leftMarginPx;
+        final int widthPx;
 
         PanelBounds(int topMarginPx, int heightPx) {
+            this(topMarginPx, heightPx, 0, ViewGroup.LayoutParams.MATCH_PARENT);
+        }
+
+        PanelBounds(int topMarginPx, int heightPx, int leftMarginPx, int widthPx) {
             this.topMarginPx = topMarginPx;
             this.heightPx = heightPx;
+            this.leftMarginPx = leftMarginPx;
+            this.widthPx = widthPx;
         }
     }
 
@@ -1159,10 +1174,11 @@ public final class GboardTopRowFloatingPanelRuntime {
 
         private void show() {
             FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    bounds.widthPx,
                     bounds.heightPx,
-                    Gravity.TOP);
+                    Gravity.TOP | Gravity.LEFT);
             params.topMargin = bounds.topMarginPx;
+            params.leftMargin = bounds.leftMarginPx;
             host.addView(root, params);
             root.bringToFront();
         }

@@ -72,6 +72,16 @@ final class KeyLayoutReader {
         return count;
     }
 
+    /** Letters on this view: 26, or some of them if it is one half of a split keyboard. */
+    static int countLetters(View keyboard) {
+        if (!(keyboard instanceof ViewGroup)) return 0;
+        boolean[] seen = new boolean[26];
+        collect((ViewGroup) keyboard, 0, 0, new TelexDecoder.Layout(), seen);
+        int count = 0;
+        for (boolean letter : seen) if (letter) count++;
+        return count;
+    }
+
     /** Null unless all 26 letters are on the keyboard. */
     static TelexDecoder.Layout read(View keyboard) {
         if (!(keyboard instanceof ViewGroup)) return null;
@@ -96,7 +106,13 @@ final class KeyLayoutReader {
             if (kind(child.getClass()) == KEY) {
                 if (!layout.vietnamese) layout.vietnamese = saysVietnamese(child);
                 int letter = Character.toLowerCase(letter(child)) - 'a';
-                if (letter < 0 || letter > 25 || seen[letter] || child.getWidth() <= 0) continue;
+                if (letter < 0 || letter > 25 || child.getWidth() <= 0) continue;
+                if (seen[letter]) {
+                    layout.split = true;
+                    layout.otherX[letter] = x + child.getWidth() / 2f;
+                    layout.otherY[letter] = y + child.getHeight() / 2f;
+                    continue;
+                }
                 seen[letter] = true;
                 if (layout.key == null) layout.key = child;
                 layout.x[letter] = x + child.getWidth() / 2f;

@@ -116,7 +116,7 @@ final class Diagnostics {
                 .append(view.getVisibility() == View.VISIBLE ? "\n" : " hidden\n");
     }
 
-    private static String describe(KeyboardHost.Frame frame) {
+    static String describe(KeyboardHost.Frame frame) {
         return frame == null ? "never seen" : frame.width + "x" + frame.height() + " toolbar "
                 + (frame.keysTop - frame.top) + " window " + frame.window;
     }
@@ -126,9 +126,11 @@ final class Diagnostics {
         StringBuilder out = new StringBuilder("Gboard Viet+ ").append(BuildConfig.PATCH_VERSION)
                 .append(", ").append(Build.MODEL).append(", Android ").append(Build.VERSION.SDK_INT)
                 .append("\nkeyboard ").append(describe(KeyboardHost.frame()))
+                .append("\nmode ").append(KeyboardHost.describeMode())
                 .append("\ncolors ").append(KeyboardTheme.current(context))
                 .append("\nequal panels ").append(ExtrasSettings.equalPanels(context))
-                .append(" limit ").append(KeyboardHost.lettersTarget(context))
+                
+                .append(" limit ").append(KeyboardHost.describeTargets())
                 .append("\nswipes ").append(TelexSwipe.status())
                 .append("\nemoji bar ").append(EmojiBar.status)
                 .append("\nerrors ").append(ERRORS)

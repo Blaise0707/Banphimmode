@@ -170,7 +170,7 @@ final class TelexSwipe {
 
     /** Keeps the back gesture from taking swipes that begin at the edge of the letters. */
     static void onLettersShown(View view) {
-        if (Build.VERSION.SDK_INT < 29 || !view.getSystemGestureExclusionRects().isEmpty()) return;
+        if (Build.VERSION.SDK_INT < 29) return;
         TelexDecoder.Layout keys = layoutOf(view);
         if (keys == null) return;
         int top = Math.max(0, Math.round(keys.y['q' - 'a'] - keys.keyHeight * 0.6f));
@@ -372,6 +372,13 @@ final class TelexSwipe {
     /** False if only letters were touched lately, so no word can have been finished. */
     static boolean mayHaveEndedWord() {
         return otherKeyAt == 0 || SystemClock.uptimeMillis() - otherKeyAt < 1500;
+    }
+
+    /** The keys are somewhere else now. */
+    static void modeChanged() {
+        reset();
+        forget();
+        layout = null;
     }
 
     /** Another field: nothing of the last one matters any more. */
@@ -596,8 +603,8 @@ final class TelexSwipe {
      * number row: a tap there is a number, but a swipe that begins there was aimed too high.
      */
     static int letterAt(TelexDecoder.Layout keys, float x, float y, boolean above) {
-        float width = (keys.x['p' - 'a'] - keys.x['q' - 'a']) / 9;
-        float height = (keys.y['z' - 'a'] - keys.y['q' - 'a']) / 2;
+        float width = keys.columns();
+        float height = keys.rows();
         int best = -1;
         float bestDistance = Float.MAX_VALUE;
         for (int i = 0; i < 26; i++) {
@@ -609,6 +616,12 @@ final class TelexSwipe {
             float distance = dx * dx + dy * dy;
             if (distance < bestDistance) {
                 bestDistance = distance;
+                best = i;
+            }
+        }
+        for (int i = 0; best < 0 && keys.split && i < 26; i++) {
+            if (Math.abs(x - keys.otherX[i]) <= 0.56f * width
+                    && Math.abs(y - keys.otherY[i]) <= 0.56f * height) {
                 best = i;
             }
         }

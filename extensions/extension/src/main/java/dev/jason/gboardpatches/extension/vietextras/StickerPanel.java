@@ -12,6 +12,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
 import android.inputmethodservice.InputMethodService;
 import android.util.Log;
 import android.view.Gravity;
@@ -38,6 +39,9 @@ final class StickerPanel {
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor();
 
     private static PopupWindow panel;
+    /** Where it is. */
+    private static KeyboardHost.Frame shown;
+    private static boolean moving;
 
     private StickerPanel() {
     }
@@ -78,25 +82,25 @@ final class StickerPanel {
     }
 
     private static void showPanel(View anchor) {
-        KeyboardHost.Frame known = KeyboardHost.frame();
-        if (!anchor.isAttachedToWindow() || panel != null || known == null) return;
-        KeyboardHost.Frame frame = known.inWindowOf(anchor);
-        if (KeyboardHost.isKeyArea(anchor) && !KeyboardHost.isLetters(anchor)) {
-            // Opened over one of Gboard's panels: if that one is higher, do not leave a part of it.
-            KeyboardHost.Frame below = KeyboardHost.measure(anchor);
-            if (below.top < frame.top - dp(anchor, 6)) {
-                Diagnostics.panel(anchor, "sticker panel on top of a higher one");
-                frame = new KeyboardHost.Frame(frame.x, frame.width, below.top,
-                        below.top + frame.keysTop - frame.top, frame.bottom, frame.window);
-            }
-        }
+        if (!anchor.isAttachedToWindow() || panel != null) return;
+        KeyboardHost.Frame frame = frameOver(anchor);
+        if (frame == null) return;
         KeyboardHost.hideChips();
         Context context = anchor.getContext();
         KeyboardTheme theme = KeyboardTheme.current(context);
 
         LinearLayout body = new LinearLayout(context);
         body.setOrientation(LinearLayout.VERTICAL);
-        body.setBackgroundColor(theme.background);
+        if (isKeys(anchor) && KeyboardHost.isFloating(anchor)) {
+            // The floating keyboard has round corners.
+            float round = dp(anchor, 24);
+            GradientDrawable background = new GradientDrawable();
+            background.setColor(theme.background);
+            background.setCornerRadii(new float[]{round, round, round, round, 0, 0, 0, 0});
+            body.setBackground(background);
+        } else {
+            body.setBackgroundColor(theme.background);
+        }
         body.setClickable(true);
 
         body.addView(header(anchor, theme), new LinearLayout.LayoutParams(
@@ -104,7 +108,10 @@ final class StickerPanel {
                 clamp(frame.keysTop - frame.top, dp(anchor, 44), dp(anchor, 56))));
 
         int side = dp(anchor, 8);
-        int columns = Math.max(4, (frame.width - 2 * side) / dp(anchor, 104));
+        // Two rows and a bit of the next, also where the keyboard is low.
+        int wanted = clamp((int) ((frame.bottom - frame.keysTop) / 2.3f),
+                dp(anchor, 60), dp(anchor, 104));
+        int columns = Math.max(4, (frame.width - 2 * side) / wanted);
         int cell = (frame.width - 2 * side) / columns;
         GridView grid = new GridView(context);
         grid.setNumColumns(columns);
@@ -139,6 +146,50 @@ final class StickerPanel {
         PopupWindow popup = popup(body, frame.width, frame.height());
         popup.showAtLocation(anchor, Gravity.TOP | Gravity.LEFT, frame.x, frame.top);
         panel = popup;
+        shown = frame;
+    }
+
+    /** Not the whole window, which stands in while Gboard's menu covers the keys. */
+    private static boolean isKeys(View anchor) {
+        return KeyboardParts.parent(anchor) != null && KeyboardHost.isKeyArea(anchor);
+    }
+
+    private static KeyboardHost.Frame frameOver(View anchor) {
+        KeyboardHost.Frame known = KeyboardHost.frame();
+        if (known == null) return null;
+        if (!isKeys(anchor)) return known.inWindowOf(anchor);
+        if (KeyboardHost.isFloating(anchor)) return known;
+        KeyboardHost.Frame frame = known.inWindowOf(anchor);
+        if (KeyboardHost.isLetters(anchor)) return frame;
+        // Opened over one of Gboard's panels: if that one is higher, do not leave a part of it.
+        KeyboardHost.Frame below = KeyboardHost.measure(anchor);
+        if (below.top >= frame.top - dp(anchor, 6)) return frame;
+        return new KeyboardHost.Frame(frame.x, frame.width, below.top,
+                below.top + frame.keysTop - frame.top, frame.bottom, frame.window);
+    }
+
+    /** Before each frame: the keyboard below can be dragged, or its window can grow. */
+    static void follow(View keys) {
+        if (panel == null || moving || shown == null) return;
+        // One of Gboard's panels takes a moment to get its size. The letters are what counts.
+        if (!KeyboardHost.isFloating(keys) && !KeyboardHost.isLetters(keys)
+                && shown.window == keys.getRootView().getHeight()) {
+            return;
+        }
+        KeyboardHost.Frame now = frameOver(keys);
+        if (now == null || now.sameSize(shown) && now.samePlace(shown)) return;
+        moving = true;
+        MAIN.post(() -> KeyboardHost.attempt("sticker panel", () -> {
+            moving = false;
+            if (panel == null) return;
+            if (now.sameSize(shown)) {
+                shown = now;
+                panel.update(now.x, now.top, now.width, now.height());
+            } else {
+                closePanel();
+                showPanel(keys);
+            }
+        }));
     }
 
     /** Same height, icon size and colors as Gboard's toolbar. */
@@ -214,11 +265,11 @@ final class StickerPanel {
             toast(service, "Ô chat này không nhận ảnh từ bàn phím");
             return;
         }
-        boolean outlined = StickerStore.outlined(service, id);
+        String name = StickerStore.name(service, id);
         WORKER.execute(() -> {
             Exception failure = null;
             try {
-                StickerStore.prepare(service, id, variant, outlined);
+                StickerStore.prepare(service, name, variant);
             } catch (Exception e) {
                 failure = e;
             }
@@ -230,7 +281,7 @@ final class StickerPanel {
                         return;
                     }
                     if (error != null) throw error;
-                    commit(service, id, variant, outlined);
+                    commit(service, id, name, variant);
                 } catch (Exception e) {
                     Log.e(TAG, "send failed as " + variant.mime, e);
                     toast(service, "Gửi sticker lỗi");
@@ -239,11 +290,11 @@ final class StickerPanel {
         });
     }
 
-    private static void commit(InputMethodService service, String id, StickerStore.Variant variant,
-            boolean outlined) {
+    private static void commit(InputMethodService service, String id, String name,
+            StickerStore.Variant variant) {
         InputConnection connection = service.getCurrentInputConnection();
         InputContentInfo content = new InputContentInfo(
-                GboardStickerProvider.uri(service, id, variant, outlined),
+                GboardStickerProvider.uri(service, name, variant),
                 new ClipDescription("Sticker", new String[]{variant.mime}));
         boolean accepted = connection != null && connection.commitContent(
                 content, InputConnection.INPUT_CONTENT_GRANT_READ_URI_PERMISSION, null);

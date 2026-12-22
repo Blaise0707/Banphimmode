@@ -12,12 +12,16 @@ final class BarSpace {
     private static final int MARGIN = 0;
     private static final int WIDTH = 1;
     private static final int BESIDE = 2;
+    private static final int NONE = 3;
     private static final int CHECKS = 4;
     private static final int REPAIRS = 4;
 
     private final View bar;
+    /** Places count from here, since the whole keyboard can be dragged around. */
+    private final View frame;
     private final int size;
     private final int gap;
+    private final boolean roomBeside;
     private final int left;
     private final int right;
     private final int width;
@@ -31,12 +35,13 @@ final class BarSpace {
     private boolean ready;
 
     /** Not while the bar is being laid out or drawn, like {@link #check} and {@link #undo}. */
-    BarSpace(View bar, int size, int gap) {
+    BarSpace(View bar, View frame, int size, int gap, boolean roomBeside) {
+        this.frame = frame;
+        this.roomBeside = roomBeside;
         this.bar = bar;
         this.size = size;
         this.gap = gap;
-        bar.getLocationInWindow(place);
-        left = place[0];
+        left = barLeft();
         width = bar.getWidth();
         right = left + width;
         lpWidth = bar.getLayoutParams().width;
@@ -49,6 +54,7 @@ final class BarSpace {
         ready = false;
         ViewGroup.LayoutParams params = bar.getLayoutParams();
         if (way == MARGIN && !(params instanceof ViewGroup.MarginLayoutParams)) way = WIDTH;
+        if (way == BESIDE && !roomBeside) way = NONE;
         if (way == MARGIN) {
             ViewGroup.MarginLayoutParams margins = (ViewGroup.MarginLayoutParams) params;
             margin = margins.getMarginStart();
@@ -58,8 +64,13 @@ final class BarSpace {
             params.width = width - size;
             bar.setLayoutParams(params);
         } else {
-            ready = true;
+            ready = way == BESIDE;
         }
+    }
+
+    /** There is nowhere to put the button. */
+    boolean failed() {
+        return way == NONE;
     }
 
     void undo() {
@@ -71,15 +82,16 @@ final class BarSpace {
             margins.setMarginStart(margin);
             bar.setLayoutParams(margins);
         } else if (way == WIDTH) {
-            params.width = lpWidth;
             bar.setTranslationX(translation);
+            if (params.width != width - size) return;
+            params.width = lpWidth;
             bar.setLayoutParams(params);
         }
     }
 
     /** Some time after a change. True once there is room; until then ask again. */
     boolean check() {
-        if (ready) return true;
+        if (ready || way == NONE) return ready;
         if (moved()) {
             ready = true;
         } else if (++checks >= CHECKS) {
@@ -93,13 +105,11 @@ final class BarSpace {
     /** Before each frame. False if Gboard has taken the space back. */
     boolean keep() {
         if (way == WIDTH && bar.getWidth() == width - size) {
-            bar.getLocationInWindow(place);
-            int off = left + size - place[0];
+            int off = left + size - barLeft();
             if (off != 0) bar.setTranslationX(bar.getTranslationX() + off);
         }
         if (!ready || way == BESIDE || bar.getWidth() != width) return true;
-        bar.getLocationInWindow(place);
-        return Math.abs(place[0] - left) > 3;
+        return Math.abs(barLeft() - left) > 3;
     }
 
     /** After {@link #keep} was false. */
@@ -115,9 +125,15 @@ final class BarSpace {
     }
 
     private boolean moved() {
+        int now = barLeft();
+        return Math.abs(now - left - size) <= 3 && Math.abs(now + bar.getWidth() - right) <= 3;
+    }
+
+    private int barLeft() {
+        frame.getLocationInWindow(place);
+        int from = place[0];
         bar.getLocationInWindow(place);
-        return Math.abs(place[0] - left - size) <= 3
-                && Math.abs(place[0] + bar.getWidth() - right) <= 3;
+        return place[0] - from;
     }
 
     /** Where the button goes, in the window. */
@@ -127,7 +143,8 @@ final class BarSpace {
     }
 
     String describe() {
-        return (way == MARGIN ? "margin" : way == WIDTH ? "width" : "beside") + (ready ? "" : "?")
+        return (way == MARGIN ? "margin" : way == WIDTH ? "width"
+                : way == BESIDE ? "beside" : "no room") + (ready ? "" : "?")
                 + ", repairs " + repairs;
     }
 }

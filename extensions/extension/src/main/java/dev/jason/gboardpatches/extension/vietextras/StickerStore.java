@@ -25,6 +25,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -42,11 +43,15 @@ final class StickerStore {
     private static final int MARGIN = 16;
     /** Width of the white edge. */
     private static final int OUTLINE = 12;
-    /** Part of the file names with the edge; to be changed when it is drawn in another way. */
-    private static final String OUTLINED = "-o1";
+    /** Ends of the names of what is sent; to be changed when it is drawn in another way. */
+    private static final String ROUNDED = "-r2";
+    private static final String OUTLINED = "-o2";
+    /** An empty file that says that this sticker is to have a white edge. */
+    private static final String MARK = ".outline";
+    private static final int ID_LENGTH = 36;
     private static final int MAX_BYTES = 20 * 1024 * 1024;
     private static final int MAX_WEBP_BYTES = 100 * 1024;
-    private static final Pattern ID = Pattern.compile("[0-9a-f-]{36}");
+    private static final Pattern ID = Pattern.compile("[0-9a-f-]{" + ID_LENGTH + "}");
     /** Stickers that need no second look at their margin. */
     private static final Set<String> CHECKED = ConcurrentHashMap.newKeySet();
 
@@ -89,28 +94,64 @@ final class StickerStore {
         return dir;
     }
 
-    static File file(Context context, String id, Variant variant, boolean outlined) {
-        return new File(directory(context), id + (outlined ? OUTLINED : "") + variant.extension);
+    /** The name is an id, or what {@link #name} makes of it. */
+    static File file(Context context, String name, Variant variant) {
+        return new File(directory(context), name + variant.extension);
     }
 
-    /** The sticker as it was added. The white edge only ever goes into copies of it. */
+    /** The sticker as it was added. Corners and edges only ever change copies of it. */
     private static File png(Context context, String id) {
-        return file(context, id, Variant.PNG, false);
+        return file(context, id, Variant.PNG);
     }
 
     private static boolean isAnimated(Context context, String id) {
-        return file(context, id, Variant.GIF, false).isFile();
+        return file(context, id, Variant.GIF).isFile();
     }
 
-    /** Animated stickers are sent as they are, so they get no edge anywhere. */
-    static boolean outlined(Context context, String id) {
-        return ExtrasSettings.stickerOutline(context) && !isAnimated(context, id);
+    /**
+     * What this sticker is sent as. It differs with the look, since chat apps remember pictures by
+     * their address. Animated ones are sent as they are, so they stay plain everywhere.
+     */
+    static String name(Context context, String id) {
+        if (isAnimated(context, id)) return id;
+        return id + (new File(directory(context), id + MARK).isFile() ? OUTLINED : ROUNDED);
+    }
+
+    static boolean isValidName(String name) {
+        if (name == null || name.length() < ID_LENGTH) return false;
+        String look = name.substring(ID_LENGTH);
+        return isValidId(name.substring(0, ID_LENGTH))
+                && (look.isEmpty() || look.equals(ROUNDED) || look.equals(OUTLINED));
+    }
+
+    static Set<String> animated(Context context) {
+        return idsWith(context, Variant.GIF.extension);
+    }
+
+    static Set<String> outlined(Context context) {
+        return idsWith(context, MARK);
+    }
+
+    private static Set<String> idsWith(Context context, String end) {
+        Set<String> ids = new HashSet<>();
+        String[] names = directory(context).list(
+                (dir, name) -> name.length() == ID_LENGTH + end.length() && name.endsWith(end));
+        if (names == null) return ids;
+        for (String name : names) ids.add(name.substring(0, ID_LENGTH));
+        return ids;
+    }
+
+    /** With or without a white edge from now on. */
+    static void setOutlined(Context context, String id, boolean outlined) throws IOException {
+        File mark = new File(directory(context), id + MARK);
+        if (outlined) mark.createNewFile();
+        else mark.delete();
     }
 
     /** Most recently used first. */
     static List<String> list(Context context) {
         File[] files = directory(context).listFiles(
-                (dir, name) -> name.length() == 40 && name.endsWith(".png"));
+                (dir, name) -> name.length() == ID_LENGTH + 4 && name.endsWith(".png"));
         List<String> ids = new ArrayList<>();
         if (files == null) return ids;
         // Snapshot the timestamps: sorting on a live lastModified() can break the comparator contract.
@@ -144,8 +185,8 @@ final class StickerStore {
     static void saveToPictures(Context context, String id) throws IOException {
         if (Build.VERSION.SDK_INT < 29) throw new IOException("Needs Android 10");
         Variant variant = isAnimated(context, id) ? Variant.GIF : Variant.PNG;
-        boolean outlined = outlined(context, id);
-        prepare(context, id, variant, outlined);
+        String name = name(context, id);
+        prepare(context, name, variant);
         ContentValues values = new ContentValues();
         values.put(MediaStore.MediaColumns.DISPLAY_NAME, "sticker-" + id + variant.extension);
         values.put(MediaStore.MediaColumns.MIME_TYPE, variant.mime);
@@ -154,7 +195,7 @@ final class StickerStore {
         ContentResolver resolver = context.getContentResolver();
         Uri target = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
         if (target == null) throw new IOException("No place for the picture");
-        try (InputStream input = new FileInputStream(file(context, id, variant, outlined));
+        try (InputStream input = new FileInputStream(file(context, name, variant));
                 OutputStream output = resolver.openOutputStream(target)) {
             if (output == null) throw new IOException("Cannot write the picture");
             byte[] buffer = new byte[16 * 1024];
@@ -168,9 +209,21 @@ final class StickerStore {
 
     static void delete(Context context, String id) {
         if (!isValidId(id)) return;
-        for (Variant variant : Variant.values()) {
-            file(context, id, variant, false).delete();
-            file(context, id, variant, true).delete();
+        File[] files = directory(context).listFiles((dir, name) -> name.startsWith(id));
+        if (files == null) return;
+        for (File file : files) file.delete();
+    }
+
+    /** Removes copies to be made anew: all of them, or only those of earlier versions. */
+    private static void removeCopies(Context context, String id, boolean all) {
+        File[] files = directory(context).listFiles((dir, name) -> name.startsWith(id));
+        if (files == null) return;
+        for (File file : files) {
+            String end = file.getName().substring(ID_LENGTH);
+            boolean original = end.equals(Variant.PNG.extension)
+                    || end.equals(Variant.GIF.extension) || end.equals(MARK);
+            boolean current = end.startsWith(ROUNDED) || end.startsWith(OUTLINED);
+            if (!original && (all || !current)) file.delete();
         }
     }
 
@@ -204,14 +257,18 @@ final class StickerStore {
     }
 
     /** Creates the file for a variant if it does not exist yet. Call off the main thread. */
-    static synchronized void prepare(Context context, String id, Variant variant, boolean outlined)
+    static synchronized void prepare(Context context, String name, Variant variant)
             throws IOException {
-        if (variant != Variant.GIF) ensureMargin(context, id);
-        File target = file(context, id, variant, outlined);
-        if (target.isFile() || variant == Variant.GIF || variant == Variant.PNG && !outlined) return;
+        String id = name.substring(0, ID_LENGTH);
+        if (variant != Variant.GIF && CHECKED.add(id)) {
+            removeCopies(context, id, false);
+            ensureMargin(context, id);
+        }
+        File target = file(context, name, variant);
+        if (target.isFile()) return;
         Bitmap bitmap = BitmapFactory.decodeFile(png(context, id).getPath());
         if (bitmap == null) throw new IOException("Unreadable sticker " + id);
-        if (outlined) bitmap = outline(bitmap);
+        if (!name.equals(id)) bitmap = shape(bitmap, name.endsWith(OUTLINED));
         if (variant == Variant.PNG) {
             write(target, encode(bitmap, Bitmap.CompressFormat.PNG, 100));
             return;
@@ -234,7 +291,6 @@ final class StickerStore {
 
     /** Stickers from the first version reach the edges. */
     private static void ensureMargin(Context context, String id) throws IOException {
-        if (!CHECKED.add(id)) return;
         File file = png(context, id);
         Bitmap bitmap = BitmapFactory.decodeFile(file.getPath());
         Rect bounds = bitmap == null ? null : opaqueBounds(bitmap);
@@ -245,12 +301,7 @@ final class StickerStore {
         long used = file.lastModified();
         write(file, encode(normalize(bitmap, SIZE, MARGIN), Bitmap.CompressFormat.PNG, 100));
         file.setLastModified(used);
-        for (Variant variant : Variant.values()) {
-            if (variant != Variant.PNG && variant != Variant.GIF) {
-                file(context, id, variant, false).delete();
-            }
-            file(context, id, variant, true).delete();
-        }
+        removeCopies(context, id, true);
     }
 
     @SuppressWarnings("deprecation")
@@ -273,7 +324,7 @@ final class StickerStore {
         byte[] raw = read(context, uri);
         Bitmap sticker = normalize(decode(raw), SIZE, MARGIN);
         String id = UUID.randomUUID().toString();
-        if (isGif(raw)) write(file(context, id, Variant.GIF, false), raw);
+        if (isGif(raw)) write(file(context, id, Variant.GIF), raw);
         // The PNG goes last: list() only shows stickers whose PNG exists.
         write(png(context, id), encode(sticker, Bitmap.CompressFormat.PNG, 100));
     }
@@ -320,30 +371,27 @@ final class StickerStore {
     }
 
     /** A small picture for the grid, looking like what will be sent. Null if there is none. */
-    static Bitmap thumbnail(Context context, String id, boolean outlined) {
+    static Bitmap thumbnail(Context context, String id, boolean outlined) throws IOException {
         BitmapFactory.Options options = new BitmapFactory.Options();
         options.inSampleSize = 2;
         Bitmap bitmap = BitmapFactory.decodeFile(png(context, id).getPath(), options);
-        return bitmap != null && outlined && !isAnimated(context, id) ? outline(bitmap) : bitmap;
+        return bitmap == null || isAnimated(context, id) ? bitmap : shape(bitmap, outlined);
     }
 
-    /** The sticker with a white edge, a bit smaller so that the margin stays free. */
-    private static Bitmap outline(Bitmap source) {
+    /** With rounded corners, and a white edge if wanted. That makes it a bit smaller. */
+    private static Bitmap shape(Bitmap source, boolean outlined) throws IOException {
         int size = source.getWidth();
         if (source.getHeight() != size) return source;
+        Bitmap placed = outlined
+                ? normalize(source, size, (MARGIN + OUTLINE) * size / SIZE) : source;
         int[] pixels = new int[size * size];
-        source.getPixels(pixels, 0, size, 0, 0, size, size);
-        // Many stickers come with one, and two would look odd.
-        if (StickerOutline.isThere(pixels, size, size)) return source;
-        try {
-            Bitmap result = normalize(source, size, (MARGIN + OUTLINE) * size / SIZE);
-            result.getPixels(pixels, 0, size, 0, 0, size, size);
-            StickerOutline.draw(pixels, size, size, (float) OUTLINE * size / SIZE);
-            result.setPixels(pixels, 0, size, 0, 0, size, size);
-            return result;
-        } catch (IOException e) {
-            return source; // Hardly visible anyway.
-        }
+        placed.getPixels(pixels, 0, size, 0, 0, size, size);
+        boolean rounded = StickerShape.round(pixels, size, size);
+        if (!rounded && !outlined) return source;
+        if (outlined) StickerShape.outline(pixels, size, size, (float) OUTLINE * size / SIZE);
+        Bitmap result = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        result.setPixels(pixels, 0, size, 0, 0, size, size);
+        return result;
     }
 
     /** Trims transparent borders and centers the image on a transparent square canvas. */

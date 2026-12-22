@@ -19,10 +19,12 @@ import android.widget.GridView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
-/** All stickers on a full screen: select, delete, move to the front, save as pictures, add. */
+/** All stickers on a full screen: select, outline, delete, move to the front, save, add. */
 public final class GboardStickerManagerActivity extends Activity {
     static final String EXTRA_SELECT = "select";
 
@@ -114,7 +116,10 @@ public final class GboardStickerManagerActivity extends Activity {
             changed();
         });
         TextView title = new TextView(this);
-        title.setText(count > 0 ? "Đã chọn " + count : stickers.getCount() + " sticker");
+        // Six buttons leave little room beside them.
+        title.setText(count > 0 ? String.valueOf(count) : stickers.getCount() + " sticker");
+        if (count > 0) title.setContentDescription("Đã chọn " + count);
+        title.setSingleLine(true);
         title.setTextSize(18);
         title.setTextColor(theme.text);
         title.setPadding(dp(10), 0, 0, 0);
@@ -131,6 +136,14 @@ public final class GboardStickerManagerActivity extends Activity {
             stickers.selected.addAll(stickers.all());
             changed();
         });
+        boolean add = false;
+        Set<String> animated = StickerStore.animated(this);
+        for (String id : stickers.selected) {
+            add |= !stickers.outlined.contains(id) && !animated.contains(id);
+        }
+        boolean outlined = add;
+        icon(PanelIcons.OUTLINE, add ? "Thêm viền trắng" : "Bỏ viền trắng",
+                v -> outline(outlined, animated));
         icon(PanelIcons.TO_TOP, "Đưa lên đầu", v -> {
             StickerStore.moveToFront(this, selection());
             stickers.selected.clear();
@@ -140,10 +153,34 @@ public final class GboardStickerManagerActivity extends Activity {
         icon(PanelIcons.DELETE, "Xoá", v -> confirmDelete());
     }
 
+    private void outline(boolean outlined, Set<String> animated) {
+        int changed = 0;
+        int skipped = 0;
+        try {
+            for (String id : selection()) {
+                if (animated.contains(id)) {
+                    skipped++;
+                } else {
+                    StickerStore.setOutlined(this, id, outlined);
+                    changed++;
+                }
+            }
+        } catch (IOException e) {
+            Log.w(KeyboardHost.TAG, "Outline not saved", e);
+        }
+        KeyboardHost.toast(this, changed == 0 ? "Ảnh động không thêm viền được"
+                : (outlined ? "Đã thêm viền cho " : "Đã bỏ viền ") + changed + " sticker"
+                        + (skipped > 0 ? ", bỏ qua " + skipped + " ảnh động" : ""));
+        // The mark of a selected one would cover the result.
+        stickers.selected.clear();
+        changed();
+    }
+
     private void icon(String path, String description, View.OnClickListener onClick) {
-        bar.addView(PanelIcons.button(this, PanelIcons.glyph(path, theme.text, dp(24)),
-                Color.TRANSPARENT, KeyboardTheme.withAlpha(theme.text, 40), description, onClick),
-                new LinearLayout.LayoutParams(dp(46), dp(46)));
+        View button = PanelIcons.button(this, PanelIcons.glyph(path, theme.text, dp(24)),
+                Color.TRANSPARENT, KeyboardTheme.withAlpha(theme.text, 40), description, onClick);
+        if (Build.VERSION.SDK_INT >= 26) button.setTooltipText(description);
+        bar.addView(button, new LinearLayout.LayoutParams(dp(46), dp(46)));
     }
 
     private void changed() {

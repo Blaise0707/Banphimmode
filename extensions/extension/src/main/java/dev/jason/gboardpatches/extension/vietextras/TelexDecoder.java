@@ -39,12 +39,53 @@ final class TelexDecoder {
     static final class Layout {
         final float[] x = new float[26];
         final float[] y = new float[26];
+        /** A split keyboard has G and V in both halves; NaN for letters that are there once. */
+        final float[] otherX = new float[26];
+        final float[] otherY = new float[26];
+        boolean split;
         float keyWidth;
         float keyHeight;
         /** The space bar says so. */
         boolean vietnamese;
         /** The view of some letter, to see if it is a capital now. */
         Object key;
+
+        Layout() {
+            Arrays.fill(otherX, Float.NaN);
+            Arrays.fill(otherY, Float.NaN);
+        }
+
+        /** From one key to the next. Q, W and E are neighbors on a split keyboard too. */
+        float columns() {
+            return (x['e' - 'a'] - x['q' - 'a']) / 2;
+        }
+
+        /** From one row to the next. */
+        float rows() {
+            return (y['z' - 'a'] - y['q' - 'a']) / 2;
+        }
+
+        /** With each letter where it is closer to this swipe. */
+        private Layout along(float[] xs, float[] ys, int count) {
+            if (!split) return this;
+            Layout result = new Layout();
+            result.keyWidth = keyWidth;
+            result.keyHeight = keyHeight;
+            for (int i = 0; i < 26; i++) {
+                boolean other = !Float.isNaN(otherX[i])
+                        && nearest(otherX[i], otherY[i], xs, ys, count)
+                                < nearest(x[i], y[i], xs, ys, count);
+                result.x[i] = other ? otherX[i] : x[i];
+                result.y[i] = other ? otherY[i] : y[i];
+            }
+            return result;
+        }
+
+        private static float nearest(float x, float y, float[] xs, float[] ys, int count) {
+            float best = Float.MAX_VALUE;
+            for (int i = 0; i < count; i++) best = Math.min(best, distance2(x, y, xs[i], ys[i]));
+            return best;
+        }
     }
 
     private static final float PATH_WEIGHT = 3f;
@@ -176,7 +217,8 @@ final class TelexDecoder {
 
     /** Best candidates first. A sloppy swipe still gives the words that resemble it most. */
     List<Candidate> decode(
-            float[] xs, float[] ys, int count, Layout layout, String previous, int limit) {
+            float[] xs, float[] ys, int count, Layout keys, String previous, int limit) {
+        Layout layout = keys.along(xs, ys, count);
         List<Candidate> result = decode(
                 xs, ys, count, layout, previous, limit, END_RADIUS, 1.6f, 0.35f);
         return result.isEmpty()

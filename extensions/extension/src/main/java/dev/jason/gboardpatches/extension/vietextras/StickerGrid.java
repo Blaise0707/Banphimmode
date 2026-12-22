@@ -2,6 +2,7 @@ package dev.jason.gboardpatches.extension.vietextras;
 
 import android.content.Context;
 import android.graphics.Bitmap;
+import android.util.Log;
 import android.util.LruCache;
 import android.view.View;
 import android.view.ViewGroup;
@@ -10,7 +11,9 @@ import android.widget.BaseAdapter;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 
+import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -35,8 +38,8 @@ final class StickerGrid extends BaseAdapter {
     private final int padding;
     private final KeyboardTheme theme;
     private List<String> ids = new ArrayList<>();
-    /** The same sticker looks different with this on, so it is part of the cache keys. */
-    private boolean outlined;
+    /** Those with a white edge. */
+    Set<String> outlined = new HashSet<>();
 
     StickerGrid(Context context, int cell, int padding, KeyboardTheme theme) {
         this.context = context;
@@ -50,12 +53,13 @@ final class StickerGrid extends BaseAdapter {
         }
     }
 
+    /** The same sticker is two pictures, with the edge and without. */
     private String key(String id) {
-        return outlined ? id + "+" : id;
+        return outlined.contains(id) ? id + "+" : id;
     }
 
     void reload() {
-        outlined = ExtrasSettings.stickerOutline(context);
+        outlined = StickerStore.outlined(context);
         ids = StickerStore.list(context);
         selected.retainAll(ids);
         notifyDataSetChanged();
@@ -102,13 +106,17 @@ final class StickerGrid extends BaseAdapter {
     }
 
     private void load(String id, String key, Cell view) {
-        boolean edge = outlined;
+        boolean edge = outlined.contains(id);
         WORKERS.execute(() -> {
             // Scrolled past already.
             if (view != null && !key.equals(view.key)) return;
             Bitmap ready = THUMBNAILS.get(key);
             if (ready == null) {
-                ready = StickerStore.thumbnail(context, id, edge);
+                try {
+                    ready = StickerStore.thumbnail(context, id, edge);
+                } catch (IOException e) {
+                    Log.w(KeyboardHost.TAG, "No picture for " + id, e);
+                }
                 if (ready == null) return;
                 ready.prepareToDraw();
                 THUMBNAILS.put(key, ready);

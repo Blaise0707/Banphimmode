@@ -22,7 +22,6 @@ final class ExtrasSettings {
     static final String KEY_EMOJI_BAR = "emoji_bar";
     static final String KEY_SWIPE_CHOICES = "swipe_choices";
     static final String KEY_EQUAL_PANELS = "equal_panels";
-    static final String KEY_OUTLINE = "sticker_outline";
     static final String KEY_SHAKE = "shake_to_undo";
     static final String KEY_SHORTCUTS = "text_shortcuts";
     private static final String KEY_PICK = "pick:";
@@ -47,10 +46,6 @@ final class ExtrasSettings {
 
     static boolean equalPanels(Context context) {
         return prefs(context).getBoolean(KEY_EQUAL_PANELS, true);
-    }
-
-    static boolean stickerOutline(Context context) {
-        return prefs(context).getBoolean(KEY_OUTLINE, true);
     }
 
     static boolean emojiBar(Context context) {

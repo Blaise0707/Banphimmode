@@ -1,3 +1,20 @@
+## [5.2.3](https://github.com/Blaise0707/Banphimmode/releases/tag/v5.2.3) (2026-12-22)
+
+### Thay đổi
+
+* Viền trắng không còn tự thêm cho mọi sticker. Nhấn giữ sticker rồi bấm nút khung viền để thêm hoặc bỏ, chọn được nhiều cái một lúc.
+* Sticker từ ảnh chữ nhật tự bo tròn góc. Ảnh gốc giữ nguyên, ảnh động bỏ qua.
+
+### Sửa lỗi
+
+* **Bàn phím nổi**: khung sticker mở đúng trên bàn phím, không còn phủ kín màn hình, và đi theo khi kéo bàn phím.
+* **Xoay ngang**: khung sticker và khung emoji vừa đúng chiều cao, ô sticker tự nhỏ lại để thấy được nhiều hàng.
+* **Chia đôi**: vuốt nhận đúng cả hai phím G và hai phím V.
+* Đổi chế độ (thường, một tay, nổi, chia đôi, xoay ngang) không còn để lại kích thước của chế độ trước.
+* Mở sticker từ menu của bàn phím không còn bị phủ kín màn hình.
+* Nút sticker trên thanh emoji tự ẩn khi thanh quá hẹp, thay vì đè lên nút khác.
+* Bảng nút của hàng trên cùng hiện đúng chỗ khi bàn phím đang nổi.
+
 ## [5.2.1](https://github.com/Blaise0707/Banphimmode/releases/tag/v5.2.1) (2026-12-22)
 
 ### Tính năng mới

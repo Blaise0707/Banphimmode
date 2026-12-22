@@ -400,14 +400,15 @@ extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/GboardVietExtrasSettingsActivity.java
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/KeyLayoutReader.java
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/KeyboardHost.java
+extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/KeyboardParts.java
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/KeyboardTheme.java
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/PanelHeight.java
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/PanelIcons.java
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/ShakeToUndo.java
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/StickerAccessPoint.java
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/StickerGrid.java
-extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/StickerOutline.java
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/StickerPanel.java
+extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/StickerShape.java
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/StickerStore.java
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/TelexDecoder.java
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/TelexLexicon.java

@@ -12,10 +12,13 @@ import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.WeakHashMap;
 
 /**
  * Sticker button at the start of the emoji panel's category bar, before the recent emoji.
@@ -28,7 +31,12 @@ final class EmojiBar {
     private static final int LOOKS = 14;
     private static final int CHECK_MS = 40;
 
+    /** Bars without room for the button, as in a narrow floating keyboard. */
+    private static final Set<View> FULL = Collections.newSetFromMap(new WeakHashMap<>());
+
     private static final class Bar {
+        /** Width of the place the bar is in. With another one it has to be fitted anew. */
+        int width;
         ImageView button;
         ViewGroup host;
         int size;
@@ -36,6 +44,7 @@ final class EmojiBar {
         /** Not to be seen until there is room for it. */
         boolean repairing;
         boolean settling;
+        boolean leaving;
     }
 
     private static final Map<View, Bar> BARS = new HashMap<>();
@@ -89,13 +98,13 @@ final class EmojiBar {
         try {
             if (isEmoji(keys)) {
                 View strip = findStrip(keys);
-                if (strip != null) {
+                if (strip != null && !FULL.contains(strip)) {
                     Bar bar = BARS.get(strip);
                     if (bar == null) add(strip);
                     else if (bar.repairing) settle(strip, bar);
                     return;
                 }
-                status = "emoji, but no bar";
+                status = strip == null ? "emoji, but no bar" : "no room beside the bar";
             } else {
                 status = "no emoji panel";
             }
@@ -124,6 +133,15 @@ final class EmojiBar {
         lookedAgain = now;
         int current = ++session;
         KeyboardHost.MAIN.postDelayed(() -> look(keys, current, LOOKS - 3), 300);
+    }
+
+    /** Everything as Gboard made it, for another mode. Never while drawing. */
+    static void removeAll() {
+        session++;
+        for (Map.Entry<View, Bar> entry : BARS.entrySet()) remove(entry.getKey(), entry.getValue());
+        FULL.clear();
+        BARS.clear();
+        pressed = null;
     }
 
     /** The keyboard with these views is gone. */
@@ -174,11 +192,7 @@ final class EmojiBar {
 
     /** The row of categories at the top of the keyboard that can be moved sideways. */
     private static View findStrip(View keys) {
-        int top = KeyboardHost.keyboardTop(keys);
-        if (top < 0) {
-            keys.getLocationInWindow(A);
-            top = A[1] - KeyboardHost.dp(keys, 56);
-        }
+        int top = KeyboardHost.toolbarTop(keys);
         View[] best = new View[1];
         findStrip(keys.getRootView(), top, keys.getWidth(), best, 0);
         return best[0];
@@ -260,7 +274,11 @@ final class EmojiBar {
         bar.host.addView(bar.button, new ViewGroup.LayoutParams(bar.size, bar.size));
         bar.button.setVisibility(View.INVISIBLE);
         BARS.put(strip, bar);
-        bar.space = new BarSpace(strip, bar.size, KeyboardHost.dp(strip, 6));
+        bar.width = bar.host.getWidth();
+        int gap = KeyboardHost.dp(strip, 6);
+        View holder = KeyboardParts.holder(strip);
+        bar.space = new BarSpace(strip, holder == null ? strip.getRootView() : holder,
+                bar.size, gap, hasRoomBeside(strip, bar.size, gap));
         settle(strip, bar);
     }
 
@@ -276,13 +294,48 @@ final class EmojiBar {
             boolean ready = bar.space.check();
             status = "in " + strip.getClass().getName() + " / " + bar.host.getClass().getName()
                     + ", size " + bar.size + ", " + bar.space.describe();
-            if (ready) {
+            if (bar.space.failed()) {
+                remove(strip, bar);
+                BARS.remove(strip);
+                FULL.add(strip);
+            } else if (ready) {
                 bar.repairing = false;
                 strip.invalidate();
             } else {
                 settle(strip, bar);
             }
         }), CHECK_MS);
+    }
+
+    /** Before the bar there is a wide search field, or nothing. A small button would be covered. */
+    private static boolean hasRoomBeside(View strip, int size, int gap) {
+        strip.getLocationInWindow(A);
+        int x = A[0] - gap - size / 2;
+        if (x - size / 2 < 0) return false;
+        int y = A[1] + strip.getHeight() / 2;
+        View under = strip.getRootView();
+        for (boolean deeper = true; deeper; ) {
+            deeper = false;
+            if (!(under instanceof ViewGroup)) break;
+            ViewGroup group = (ViewGroup) under;
+            for (int i = group.getChildCount() - 1; i >= 0 && !deeper; i--) {
+                View child = group.getChildAt(i);
+                if (child.getVisibility() != View.VISIBLE || child.getAlpha() < 0.05f) continue;
+                child.getLocationInWindow(B);
+                if (x >= B[0] && y >= B[1] && x < B[0] + child.getWidth()
+                        && y < B[1] + child.getHeight()) {
+                    under = child;
+                    deeper = true;
+                }
+            }
+        }
+        // The icon within a search field is small, but the field around it is not.
+        for (View up = under; up != null && up.getHeight() <= strip.getHeight() * 1.5f;
+                up = KeyboardParts.parent(up)) {
+            if (up.getWidth() >= size * 2.2f) return true;
+            if (up.isClickable()) return false;
+        }
+        return true;
     }
 
     private static void remove(View strip, Bar bar) {
@@ -320,6 +373,22 @@ final class EmojiBar {
 
     private static void sync(View strip, Bar bar) {
         if (!strip.isAttachedToWindow() || !bar.button.isAttachedToWindow()) return;
+        if (strip.isShown() && bar.host.getWidth() > 0 && bar.width != bar.host.getWidth()) {
+            bar.button.setVisibility(View.INVISIBLE);
+            if (bar.leaving) return;
+            bar.leaving = true;
+            KeyboardHost.MAIN.post(() -> KeyboardHost.attempt("emoji bar", () -> {
+                if (BARS.get(strip) != bar) return;
+                remove(strip, bar);
+                BARS.remove(strip);
+                View keys = KeyboardHost.anchor();
+                if (keys == null) return;
+                // After the bar has been laid out without the button.
+                int current = ++session;
+                KeyboardHost.MAIN.postDelayed(() -> look(keys, current, LOOKS - 4), LOOK_MS);
+            }));
+            return;
+        }
         boolean shown = strip.isShown() && strip.getWidth() > bar.size * 2;
         if (shown && !bar.space.keep() && !bar.repairing) {
             bar.repairing = true;

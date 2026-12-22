@@ -36,7 +36,8 @@ private fun listBundledPreviewAssets(): List<Pair<String, ByteArray>> {
             while (true) {
                 val line = reader.readLine() ?: break
                 val trimmedLine = line.trim()
-                if (trimmedLine.isNotEmpty() && !trimmedLine.startsWith("#")) {
+                // Pictures for the settings of the patches that are published.
+                if (trimmedLine.substringBefore('/') in PREVIEW_ASSET_FOLDERS) {
                     assets += trimmedLine
                 }
             }
@@ -58,6 +59,7 @@ private fun listBundledPreviewAssets(): List<Pair<String, ByteArray>> {
     return assets
 }
 
+private val PREVIEW_ASSET_FOLDERS = setOf("clipboard", "cursortrackpad", "splitkeyboard")
 private const val PREVIEW_ASSET_RESOURCE_ROOT = "settings-previews"
 private const val PREVIEW_ASSET_INDEX_PATH = "$PREVIEW_ASSET_RESOURCE_ROOT/index.txt"
 private const val PREVIEW_ASSET_TARGET_ROOT = "assets/settings-previews"

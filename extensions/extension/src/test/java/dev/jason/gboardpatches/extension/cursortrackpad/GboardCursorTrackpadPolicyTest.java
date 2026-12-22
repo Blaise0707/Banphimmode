@@ -5,10 +5,10 @@ import org.junit.Test;
 
 public final class GboardCursorTrackpadPolicyTest {
     @Test
-    public void enabledForcesBothFlags() {
+    public void enabledForcesTheTrackpadButNotItsLock() {
         Assert.assertEquals(Boolean.TRUE, GboardCursorTrackpadPolicy.maybeForceFlag(
                 "free_cursor", Boolean.FALSE, true));
-        Assert.assertEquals(Boolean.TRUE, GboardCursorTrackpadPolicy.maybeForceFlag(
+        Assert.assertEquals(Boolean.FALSE, GboardCursorTrackpadPolicy.maybeForceFlag(
                 "free_cursor_lock_mode", Boolean.FALSE, true));
     }
 

@@ -72,6 +72,42 @@ public final class GboardVietExtrasRuntime {
         return event;
     }
 
+    /**
+     * Start of the method of the keyboard service that handles a key event. True if the event is
+     * dealt with, so that Gboard ignores it.
+     */
+    public static boolean filterKey(Object service, Object event) {
+        if (event == null || KeyEvents.isSending() || !(service instanceof InputMethodService)) {
+            return false;
+        }
+        try {
+            InputMethodService keyboard = (InputMethodService) service;
+            return LanguageKey.onKey(keyboard, event) || TypingAssist.onKey(keyboard, event);
+        } catch (Throwable t) {
+            Diagnostics.error("filterKey", t);
+            return false;
+        }
+    }
+
+    /** Before a key gets its definition: the one to give it. */
+    public static Object patchSoftKey(Object view, Object definition) {
+        try {
+            return LanguageKey.patch(view, definition);
+        } catch (Throwable t) {
+            Diagnostics.error("patchSoftKey", t);
+            return definition;
+        }
+    }
+
+    /** After a key got its definition. */
+    public static void softKeyBound(Object view) {
+        try {
+            LanguageKey.bound(view);
+        } catch (Throwable t) {
+            Diagnostics.error("softKeyBound", t);
+        }
+    }
+
     /** Start of the toolbar's register method: the button to register in place of the given one. */
     public static Object replaceAccessPoint(Object controller, Object descriptor) {
         try {

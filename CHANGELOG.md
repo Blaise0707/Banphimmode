@@ -1,3 +1,22 @@
+## [5.3.0](https://github.com/Blaise0707/Banphimmode/releases/tag/v5.3.0) (2026-12-22)
+
+### Tính năng mới
+
+* **Giữ phím cách để di con trỏ**, kéo lên xuống trái phải được như iPhone.
+* **Giữ phím phẩy để đổi ngôn ngữ.** Nút quả địa cầu thay chỗ nút emoji.
+* **Tự sửa ưo thành ươ**: gõ `dduwojc` ra **được**, `nguwoif` ra **người**. Vuốt cũng vậy.
+* **Kéo dài chữ vẫn giữ dấu**: `bawnggggg` ra **bănggggg**, `quasaaa` ra **quáaaa**. Từ tiếng Anh không bị ảnh hưởng.
+* **Vuốt đoán theo từ đứng trước**: 114 nghìn cặp tiếng Việt hay đi cùng nhau. Thử trên 20 nghìn từ trong câu chat, số từ ra sai giảm gần 1/5.
+
+### Thay đổi
+
+* **Bỏ 40 bản vá không dùng tới** của bản gốc. Còn lại bảng nhớ tạm, chia đôi bàn phím, di con trỏ và phần của Gboard Việt+. Bàn phím phải chạy ít mã hơn mỗi lần vẽ và bấm phím.
+
+### Sửa lỗi
+
+* Nút sticker trên thanh emoji nằm đúng giữa ô tìm kiếm và nút gần đây, không còn đè lên chữ "Tìm kiếm" khi ô tìm kiếm phình ra.
+* Đang giữ phím cách mà ngón khác chạm vào chữ thì không còn bị tính là vuốt từ.
+
 ## [5.2.3](https://github.com/Blaise0707/Banphimmode/releases/tag/v5.2.3) (2026-12-22)
 
 ### Thay đổi

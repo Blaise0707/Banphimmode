@@ -1,4 +1,4 @@
-"""Builds TelexLexiconData.java: build_lexicon.py <dir with vi.txt en.txt v74.txt> <output>"""
+"""Builds TelexLexiconData.java: build_lexicon.py <dir with vi.txt en.txt v74.txt train.vi> <output>"""
 import re,sys,math,unicodedata as U,collections
 D=sys.argv[1]
 ON="ngh ng nh gh gi kh ph qu th tr ch b c d đ g h k l m n p r s t v x".split()
@@ -60,11 +60,32 @@ for x in ('ok','oke','okay','zalo','facebook','messenger','tiktok','shopee','inb
 ws=sorted(lex.items(),key=lambda x:-x[1]); es=sorted(en.items(),key=lambda x:-x[1])
 def q(n,t): return min(93,max(0,round(-math.log(n/t)*5)))
 idx={w:i for i,(w,_) in enumerate(ws)}
-fol=collections.defaultdict(set)
+# How much more likely a word is after the one before it than anywhere: counts from talks, mixed
+# with the plain frequency, and at least DICT for two that make a word together.
+MIX,OFF,DICT,TOP=0.5,0.6,1.6,14
+two=collections.defaultdict(collections.Counter);START=len(ws)
+for l in open(D+'/train.vi',encoding='utf8'):
+  a=START
+  for w in U.normalize('NFC',re.sub('&[^;]*;',' ',l)).lower().split():
+    b=idx.get(w)
+    if b is None:
+      v=valid(w)
+      if v: b=idx.get(cnt[v].most_common(1)[0][0]) if cnt[v] else None
+    if b is not None: two[a][b]+=1;a=b
+    elif w in '.!?…': a=START
+    elif w not in ',"-()\'': a=None
+  two.pop(None,None)
+fol=collections.defaultdict(dict)
+for a,c in two.items():
+  n=sum(c.values())
+  for b,k in c.items():
+    if k<3: continue
+    g=math.log(1+MIX*(k-OFF)/n/((1-MIX)*ws[b][1]/tot))
+    if g>=1: fol[a][b]=g
 for l in v74:
   s=l.split()
   for a,b in zip(s,s[1:]):
-    if a in idx and b in idx: fol[idx[a]].add(idx[b])
+    if a in idx and b in idx: fol[idx[a]][idx[b]]=max(DICT,fol[idx[a]].get(idx[b],0))
 def chunks(s):
   out=[];cur='';n=0
   for c in s:
@@ -74,14 +95,17 @@ def chunks(s):
   return out+[cur]
 esc=lambda s:''.join('\\'+c if c in '"\\' else c if ord(c)<127 else '\\u%04x'%ord(c) for c in s)
 enc=lambda ws:''.join(w+' '+chr(33+q) for w,q in ws)
-p=''.join(chr(0x100+len(fol.get(a,[])))+''.join(chr(0x100+b) for b in sorted(fol.get(a,[]))) for a in range(len(ws)))
+print(len(ws),'words',sum(map(len,fol.values())),'pairs')
+# Per word, and last for the start of a sentence: how many, then each with its gain in fifths.
+p=''.join(chr(0x100+len(fol[a]))+''.join(chr(0x100+b)+chr(33+min(5*TOP,round(5*g))) for b,g in sorted(fol[a].items())) for a in range(len(ws)+1))
 def arr(n,s): return '    static final String[] %s = {\n%s    };\n'%(n,''.join('        "%s",\n'%esc(c) for c in chunks(s)))
 open(sys.argv[2],'w').write('''package dev.jason.gboardpatches.extension.vietextras;
 
 /**
  * Generated. Word costs: OpenSubtitles frequencies from github.com/hermitdave/FrequencyWords
  * (content CC BY-SA 4.0). Word pairs: Viet74K by Ho Ngoc Duc,
- * github.com/duyet/vietnamese-wordlist (GPL).
+ * github.com/duyet/vietnamese-wordlist (GPL), and counts from the Vietnamese subtitles of TED
+ * talks in the IWSLT 2015 corpus, github.com/stefan-it/nmt-en-vi.
  */
 final class TelexLexiconData {
     private TelexLexiconData() {

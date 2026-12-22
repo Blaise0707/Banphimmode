@@ -1,7 +1,7 @@
 <h1 align="center">Gboard Việt+</h1>
 
 <p align="center">
-  Bản vá Gboard cho người Việt: sticker từ ảnh của bạn, vuốt gõ kiểu Telex, gõ tắt. Không cần root.
+  Bản vá Gboard cho người Việt: sticker từ ảnh của bạn, vuốt gõ kiểu Telex, giữ phím cách để di con trỏ. Không cần root.
 </p>
 
 <p align="center">
@@ -12,11 +12,14 @@
 ## Có gì trong này
 
 - **Sticker từ ảnh của bạn.** Mở bằng nút ở đầu thanh emoji. Thêm bao nhiêu cũng được, có màn quản lý để chọn, xoá, sắp xếp và lưu lại ra Ảnh.
-- **Vuốt gõ kiểu Telex.** Vuốt `nhuw` ra **như**, `nguowif` ra **người**. Vuốt sai thì bấm xoá một lần là mất cả từ.
+- **Vuốt gõ kiểu Telex.** Vuốt `nhuw` ra **như**, `nguowif` ra **người**. Vuốt sai thì bấm xoá một lần là mất cả từ. Từ đứng trước giúp đoán từ sau.
+- **Gõ Telex dễ hơn.** `dduwojc` ra **được** dù thiếu một chữ w, `bawnggggg` ra **bănggggg** chứ không vỡ dấu.
+- **Giữ phím cách để di con trỏ**, như iPhone.
+- **Giữ phím phẩy để đổi ngôn ngữ.**
 - **Gõ tắt.** Tự đặt `ntn` thành **như thế nào**.
 - **Lắc để hoàn tác.**
 - Khung emoji và GIF cao bằng bàn phím, không nhảy khung chat.
-- Toàn bộ tính năng của [Gboard-patches](https://github.com/jasonwu1994/Gboard-patches), trừ vài mục cho bàn phím Chú Âm được tắt sẵn.
+- **Bảng nhớ tạm** giữ lâu hơn, lưu nhiều hơn, chọn tất cả để xoá. Và **bàn phím chia đôi**. Hai phần này lấy từ [Gboard-patches](https://github.com/jasonwu1994/Gboard-patches); ai cần các tính năng khác của bản đó thì dùng thẳng nguồn gốc.
 
 ## Cài đặt
 
@@ -46,6 +49,6 @@ Làm bởi **[FINN](https://github.com/Blaise0707)**, dựa trên:
 
 - [Gboard-patches](https://github.com/jasonwu1994/Gboard-patches) của jasonwu1994, chỉnh sửa từ commit `f6e95c0`, từ ngày 22/12/2026.
 - [GinType](https://github.com/srwi/GinType) của srwi, cho phần nhận cú vuốt.
-- Dữ liệu từ: [FrequencyWords](https://github.com/hermitdave/FrequencyWords) và [vietnamese-wordlist](https://github.com/duyet/vietnamese-wordlist).
+- Dữ liệu từ: [FrequencyWords](https://github.com/hermitdave/FrequencyWords), [vietnamese-wordlist](https://github.com/duyet/vietnamese-wordlist), và số lần các tiếng đi cùng nhau đếm từ phụ đề tiếng Việt của TED trong bộ [IWSLT 2015](https://github.com/stefan-it/nmt-en-vi).
 
 Mã nguồn theo giấy phép [GPLv3](LICENSE), xem thêm [NOTICE](NOTICE). Repo này chỉ có bản vá, không có file Gboard. Gboard là của Google, dự án này không liên quan tới Google.

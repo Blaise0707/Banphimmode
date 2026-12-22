@@ -389,7 +389,6 @@ extensions/extension/src/main/java/dev/jason/gboardpatches/extension/toprowswipe
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/toprowswipe/GboardTopRowSwipeStrings.java
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/toprowswipe/GboardTopRowSwipeUiSafety.java
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/toprowswipe/QuickJsScriptEvaluator.java
-extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/BarSpace.java
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/Diagnostics.java
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/EmojiBar.java
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/ExtrasSettings.java
@@ -398,10 +397,12 @@ extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/GboardStickerProvider.java
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/GboardVietExtrasRuntime.java
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/GboardVietExtrasSettingsActivity.java
+extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/KeyEvents.java
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/KeyLayoutReader.java
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/KeyboardHost.java
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/KeyboardParts.java
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/KeyboardTheme.java
+extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/LanguageKey.java
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/PanelHeight.java
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/PanelIcons.java
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/ShakeToUndo.java
@@ -414,6 +415,7 @@ extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/TelexLexicon.java
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/TelexSwipe.java
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/TextShortcuts.java
+extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/TypingAssist.java
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/TypingLanguage.java
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/vietextras/VietExtrasSettingsFeature.java
 extensions/extension/src/main/java/dev/jason/gboardpatches/extension/webclipboard/ClipboardSyncHttpsSocketFactory.java

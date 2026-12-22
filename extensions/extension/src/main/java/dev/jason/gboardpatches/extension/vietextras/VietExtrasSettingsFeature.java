@@ -19,7 +19,7 @@ public final class VietExtrasSettingsFeature implements GboardPatchesSettingsCon
 
     @Override
     public String getEntrySummary() {
-        return "Sticker, vuốt Telex, gõ tắt, lắc để hoàn tác";
+        return "Gõ và vuốt tiếng Việt, sticker, gõ tắt, lắc để hoàn tác";
     }
 
     @Override
@@ -36,7 +36,8 @@ public final class VietExtrasSettingsFeature implements GboardPatchesSettingsCon
     public boolean isAvailable(Context context) {
         return GboardPatchesFeatureAvailability.hasAnyFeature(context,
                 ExtrasSettings.FEATURE_STICKERS, ExtrasSettings.FEATURE_SWIPE,
-                ExtrasSettings.FEATURE_SHORTCUTS, ExtrasSettings.FEATURE_SHAKE);
+                ExtrasSettings.FEATURE_SHORTCUTS, ExtrasSettings.FEATURE_SHAKE,
+                ExtrasSettings.FEATURE_LANGUAGE_KEY);
     }
 
     @Override

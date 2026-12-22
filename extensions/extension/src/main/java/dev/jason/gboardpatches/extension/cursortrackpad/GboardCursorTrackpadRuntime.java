@@ -31,8 +31,7 @@ public final class GboardCursorTrackpadRuntime {
 
     public static Object applyOverriddenFlagValue(String flagName, Object stockResult) {
         try {
-            if (!(GboardCursorTrackpadPolicy.FREE_CURSOR_FLAG.equals(flagName)
-                    || GboardCursorTrackpadPolicy.FREE_CURSOR_LOCK_MODE_FLAG.equals(flagName))
+            if (!GboardCursorTrackpadPolicy.FREE_CURSOR_FLAG.equals(flagName)
                     || !Boolean.FALSE.equals(stockResult)) {
                 return stockResult;
             }

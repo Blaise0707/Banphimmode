@@ -22,12 +22,15 @@ import dev.jason.gboardpatches.patches.gboard.features.calculator.GboardCalculat
 import dev.jason.gboardpatches.patches.gboard.features.editingaccesspoints.GboardEditingAccessPointsTargets
 import dev.jason.gboardpatches.patches.gboard.features.featureflags.applyFeatureMarker
 import dev.jason.gboardpatches.patches.gboard.shared.GboardMethodTarget
+import dev.jason.gboardpatches.patches.gboard.shared.GboardSoftKeyFamilyFeature
 import dev.jason.gboardpatches.patches.gboard.shared.addHelperMethodIfMissing
 import dev.jason.gboardpatches.patches.gboard.shared.childElements
 import dev.jason.gboardpatches.patches.gboard.shared.ensureManifestComponent
 import dev.jason.gboardpatches.patches.gboard.shared.ensureManifestIntentFilter
 import dev.jason.gboardpatches.patches.gboard.shared.findMutableMethodOrThrow
 import dev.jason.gboardpatches.patches.gboard.shared.gboardPatchesExtensionCarrierPatch
+import dev.jason.gboardpatches.patches.gboard.shared.gboardSoftKeyFamilyFeaturePatch
+import dev.jason.gboardpatches.patches.gboard.shared.generated.GboardVersionBindings
 import dev.jason.gboardpatches.patches.gboard.shared.instructionIndices
 import dev.jason.gboardpatches.patches.gboard.shared.isMethodReference
 import dev.jason.gboardpatches.patches.gboard.shared.mutableClass
@@ -113,6 +116,24 @@ internal val gboardVietnameseTelexSwipePatch = bytecodePatch(
             }
     }
 }
+
+/** Every tap ends up in this method, so the runtime can add or take one. */
+internal val gboardKeyEventPatch = bytecodePatch(
+    description = "Lets the runtime handle key events before Gboard.",
+) {
+    compatibleWith(COMPATIBILITY_GBOARD)
+    dependsOn(gboardPatchesExtensionCarrierPatch)
+
+    execute {
+        findMutableMethodOrThrow(GboardVersionBindings.longPressQuickActionsInputEvent)
+            .applyKeyFilter()
+    }
+}
+
+internal val gboardLanguageKeySoftKeyPatch = gboardSoftKeyFamilyFeaturePatch(
+    description = "Lets the runtime change what holding the comma key offers.",
+    feature = GboardSoftKeyFamilyFeature.LANGUAGE_KEY,
+)
 
 internal val gboardStickerButtonPatch = bytecodePatch(
     description = "Lets the runtime swap toolbar buttons as they are registered.",
@@ -230,6 +251,26 @@ internal fun MutableMethod.applyTouchFilter() {
             const/4 v0, 0x1
             return v0
             :viet_extras_dispatch
+            nop
+        """.trimIndent(),
+    )
+}
+
+internal fun MutableMethod.applyKeyFilter() {
+    val call = RuntimeCallId.VIET_EXTRAS_RUNTIME_FILTER_KEY
+    if (calls(call)) return
+    // Behind this and the event there has to be a local for the answer.
+    if ((implementation?.registerCount ?: 0) < 3) {
+        throw PatchException("No free register in $definingClass->$name")
+    }
+    addInstructionsWithLabels(
+        0,
+        """
+            ${RuntimeCallEmitter.invoke(call, "p0 .. p1")}
+            move-result v0
+            if-eqz v0, :viet_extras_key
+            return v0
+            :viet_extras_key
             nop
         """.trimIndent(),
     )

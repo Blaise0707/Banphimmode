@@ -1773,14 +1773,17 @@
           "anchor_family_id": "dedicated_bytecode",
           "phase": "dedicated",
           "order": 2000,
-          "required_bindings": [],
+          "required_bindings": [
+            "long_press_quick_actions_input_event"
+          ],
           "runtime_calls": [
             "VIET_EXTRAS_RUNTIME_ON_KEYBOARD_VIEW_INFLATED",
             "VIET_EXTRAS_RUNTIME_FILTER_TOUCH",
             "VIET_EXTRAS_RUNTIME_BLOCK_SWIPE_DISPATCH",
             "VIET_EXTRAS_RUNTIME_ON_INPUT_VIEW_STARTED",
             "VIET_EXTRAS_RUNTIME_ON_WINDOW_HIDDEN",
-            "VIET_EXTRAS_RUNTIME_START_SWIPE"
+            "VIET_EXTRAS_RUNTIME_START_SWIPE",
+            "VIET_EXTRAS_RUNTIME_FILTER_KEY"
           ]
         }
       ]
@@ -1814,6 +1817,39 @@
             "VIET_EXTRAS_RUNTIME_ON_INPUT_VIEW_STARTED",
             "VIET_EXTRAS_RUNTIME_ON_WINDOW_HIDDEN",
             "VIET_EXTRAS_RUNTIME_LIMIT_KEYBOARD_HEIGHT"
+          ]
+        }
+      ]
+    },
+    {
+      "feature_id": "language_key",
+      "public_patch_name": "Language Key",
+      "feature_marker": "dev.jason.gboardpatches.feature.language_key",
+      "target_family_ids": [
+        "softkey.bind",
+        "vietextras"
+      ],
+      "migration_scope": "version-sensitive",
+      "consumer_files": [
+        "patches/src/main/kotlin/dev/jason/gboardpatches/patches/gboard/features/vietextras/GboardVietExtrasPatches.kt",
+        "patches/src/main/kotlin/dev/jason/gboardpatches/patches/gboard/registry/GboardPatchRegistry.kt",
+        "patches/src/main/kotlin/dev/jason/gboardpatches/patches/gboard/shared/GboardSoftKeyFamilyComposer.kt"
+      ],
+      "contributions": [
+        {
+          "contribution_id": "language_key.hooks",
+          "anchor_family_id": "dedicated_bytecode",
+          "phase": "dedicated",
+          "order": 2040,
+          "required_bindings": [
+            "long_press_quick_actions_input_event",
+            "soft_key_bind",
+            "soft_key_metadata_type"
+          ],
+          "runtime_calls": [
+            "VIET_EXTRAS_RUNTIME_FILTER_KEY",
+            "VIET_EXTRAS_RUNTIME_PATCH_SOFT_KEY",
+            "VIET_EXTRAS_RUNTIME_SOFT_KEY_BOUND"
           ]
         }
       ]

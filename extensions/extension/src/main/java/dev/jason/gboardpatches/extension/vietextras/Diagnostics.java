@@ -129,10 +129,11 @@ final class Diagnostics {
                 .append("\nmode ").append(KeyboardHost.describeMode())
                 .append("\ncolors ").append(KeyboardTheme.current(context))
                 .append("\nequal panels ").append(ExtrasSettings.equalPanels(context))
-                
                 .append(" limit ").append(KeyboardHost.describeTargets())
                 .append("\nswipes ").append(TelexSwipe.status())
-                .append("\nemoji bar ").append(EmojiBar.status)
+                .append("\ntyping ").append(TypingAssist.status())
+                .append("\nlanguage key ").append(LanguageKey.status())
+                .append("\nemoji bar ").append(EmojiBar.describe())
                 .append("\nerrors ").append(ERRORS)
                 .append("\n\nLETTERS ").append(lastLetters)
                 .append("\nPANEL ").append(lastPanel);

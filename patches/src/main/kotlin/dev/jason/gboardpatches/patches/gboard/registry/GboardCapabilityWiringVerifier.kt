@@ -16,7 +16,9 @@ internal object GboardCapabilityWiringVerifier {
         val features = catalog.getAsJsonArray("features").associateBy { feature ->
             feature.asJsonObject.get("feature_id").asString
         }
+        // The catalog describes all of jasonwu1994's features. This edition publishes a few.
         val admitted = GboardTargetAdmission.admittedContributionIdsByFeature
+            .filterKeys { featureId -> featureId in GboardPublishedPatchCatalog.publishedFeatures }
         val expectedPatchNames = admitted.keys.map { featureId ->
             features[featureId]?.asJsonObject?.get("public_patch_name")?.asString
                 ?: error("Admitted feature $featureId is missing from the product catalog")

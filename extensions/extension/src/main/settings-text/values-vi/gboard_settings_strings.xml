@@ -695,8 +695,8 @@
     <string name="gboard_patches_flag_patch_error_title">Cài đặt bản vá không khả dụng</string>
     <string name="gboard_patches_flag_patch_error_summary">Không thể tải màn hình cài đặt bản vá. Hãy mở lại cài đặt Gboard và thử lại.</string>
     <string name="gboard_patches_flag_patch_section_feature">Tính năng</string>
-    <string name="gboard_patches_cursor_trackpad_title">Bật chế độ bàn di chuột con trỏ</string>
-    <string name="gboard_patches_cursor_trackpad_summary">Nhấn giữ phím cách để mở bàn di chuột giúp di chuyển con trỏ tự do trong văn bản, kèm chế độ khóa để điều khiển dễ hơn.</string>
+    <string name="gboard_patches_cursor_trackpad_title">Giữ phím cách để di con trỏ</string>
+    <string name="gboard_patches_cursor_trackpad_summary">Nhấn giữ phím cách rồi kéo để đưa con trỏ tới bất cứ đâu trong đoạn văn.</string>
     <string name="gboard_patches_split_keyboard_title">Bàn phím tách đôi</string>
     <string name="gboard_patches_split_keyboard_toggle_title">Bật bàn phím tách đôi</string>
     <string name="gboard_patches_split_keyboard_auto_title">Tự động tách đôi</string>

@@ -14,6 +14,9 @@ final class ExtrasSettings {
     static final String FEATURE_SHORTCUTS = "dev.jason.gboardpatches.feature.text_shortcuts";
     static final String FEATURE_SHAKE = "dev.jason.gboardpatches.feature.shake_to_undo";
 
+    static final String FEATURE_LANGUAGE_KEY = "dev.jason.gboardpatches.feature.language_key";
+    static final String FEATURE_TRACKPAD = "dev.jason.gboardpatches.feature.cursor_trackpad";
+
     static final int SWIPE_AUTO = 0;
     static final int SWIPE_ALWAYS = 1;
     static final int SWIPE_OFF = 2;
@@ -24,6 +27,9 @@ final class ExtrasSettings {
     static final String KEY_EQUAL_PANELS = "equal_panels";
     static final String KEY_SHAKE = "shake_to_undo";
     static final String KEY_SHORTCUTS = "text_shortcuts";
+    static final String KEY_HORN = "horn_fix";
+    static final String KEY_TAILS = "keep_tails";
+    static final String KEY_LANGUAGE_KEY = "language_key";
     private static final String KEY_PICK = "pick:";
 
     private static String parsedFrom;
@@ -50,6 +56,20 @@ final class ExtrasSettings {
 
     static boolean emojiBar(Context context) {
         return prefs(context).getBoolean(KEY_EMOJI_BAR, true);
+    }
+
+    /** "đưojc" gives "được". */
+    static boolean hornFix(Context context) {
+        return prefs(context).getBoolean(KEY_HORN, true);
+    }
+
+    /** "bawnggggg" gives "bănggggg". */
+    static boolean keepTails(Context context) {
+        return prefs(context).getBoolean(KEY_TAILS, true);
+    }
+
+    static boolean languageKey(Context context) {
+        return prefs(context).getBoolean(KEY_LANGUAGE_KEY, true);
     }
 
     static boolean shakeToUndo(Context context) {

@@ -124,6 +124,9 @@ final class TelexSwipe {
     /** There was a swipe since the first finger came down, so Gboard must not decode any. */
     private static boolean swiped;
     private static boolean swallowing;
+    /** Where and when the first finger came down. The space bar is in the row below the Z. */
+    private static boolean startedOnSpace;
+    private static long startedAt;
     /** The view that is touched, if swipes on it are ours to handle. */
     private static View touched;
 
@@ -189,6 +192,8 @@ final class TelexSwipe {
             swiped = false;
             swallowing = false;
             touched = null;
+            startedAt = event.getEventTime();
+            startedOnSpace = false;
             if (!KeyboardHost.isKeyArea(view)) otherKeyAt = SystemClock.uptimeMillis();
             else if (onDown(view, event)) touched = view;
             return swallowing ? null : event;
@@ -203,7 +208,10 @@ final class TelexSwipe {
                 for (Track track : TRACKS) {
                     if (!track.ended && !track.isSwipe()) separateFromLastWord(track);
                 }
-                follow(view, event);
+                // While the space bar is held to move the cursor, nothing else is typed.
+                if (!startedOnSpace || event.getEventTime() - startedAt <= LEAVE_MS) {
+                    follow(view, event);
+                }
                 break;
             case MotionEvent.ACTION_POINTER_UP:
             case MotionEvent.ACTION_UP:
@@ -344,6 +352,7 @@ final class TelexSwipe {
             lastWord = null;
             return false;
         }
+        startedOnSpace = event.getY() > layout.y['z' - 'a'] + layout.keyHeight * 0.6f;
         if (lastWord != null && isOnBackspace(event.getX(), event.getY())) {
             String word = lastWord;
             if (replaceLastWord(service, "")) {
@@ -383,6 +392,7 @@ final class TelexSwipe {
 
     /** Another field: nothing of the last one matters any more. */
     static void forget() {
+        TypingAssist.reset();
         lastWord = null;
         rejected = null;
         shiftUsed = false;
@@ -397,11 +407,21 @@ final class TelexSwipe {
         InputMethodService service = service(view);
         if (service == null) return;
         if (ExtrasSettings.swipeMode(service) == ExtrasSettings.SWIPE_AUTO
-                && !layout.vietnamese && !TypingLanguage.isVietnamese(service)) {
+                && !typesVietnamese(service)) {
             refusal = "other language";
             return;
         }
         TRACKS.add(new Track(view, event, index, layout, letter));
+    }
+
+    static boolean typesVietnamese(InputMethodService service) {
+        return layout != null && layout.vietnamese || TypingLanguage.isVietnamese(service);
+    }
+
+    /** What is typed goes into a field of Gboard, such as the emoji search, not into the app. */
+    static boolean inGboardsField() {
+        View view = layoutView.get();
+        return view != null && KeyboardHost.typesIntoGboard(view);
     }
 
     private static InputMethodService service(View view) {

@@ -195,7 +195,11 @@ final class KeyLayoutReader {
             if (keyDefinition == null) return 0;
         }
         Object definition = keyDefinition.get(key);
-        if (definition == null) return 0;
+        return definition == null ? 0 : letterOf(definition);
+    }
+
+    /** The letter of a SoftKeyDef, or 0. */
+    static char letterOf(Object definition) throws ReflectiveOperationException {
         if (labelLists == null) {
             List<Field> lists = new ArrayList<>();
             for (Field field : definition.getClass().getDeclaredFields()) {
@@ -217,7 +221,7 @@ final class KeyLayoutReader {
         return 0;
     }
 
-    private static char single(CharSequence text) {
+    static char single(CharSequence text) {
         if (text == null || text.length() != 1) return 0;
         char c = text.charAt(0);
         return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' ? c : 0;

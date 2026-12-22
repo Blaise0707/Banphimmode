@@ -21,6 +21,9 @@ import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
 
+import dev.jason.gboardpatches.extension.cursortrackpad.GboardCursorTrackpadSettings;
+import dev.jason.gboardpatches.extension.flagsettings.GboardFlagRuntimeContext;
+
 /** Settings for the features in this package. */
 public final class GboardVietExtrasSettingsActivity extends Activity {
     private LinearLayout screen;
@@ -44,6 +47,7 @@ public final class GboardVietExtrasSettingsActivity extends Activity {
         scroll.addView(screen);
         setContentView(scroll);
 
+        addTyping();
         if (KeyboardHost.has(this, ExtrasSettings.FEATURE_SWIPE)) addSwipe();
         if (KeyboardHost.has(this, ExtrasSettings.FEATURE_SHORTCUTS)) addShortcuts();
         if (KeyboardHost.has(this, ExtrasSettings.FEATURE_STICKERS)) addStickers();
@@ -54,7 +58,7 @@ public final class GboardVietExtrasSettingsActivity extends Activity {
 
         heading("Thử tại đây");
         EditText test = new EditText(this);
-        test.setHint("Vuốt thử nhuw, nguowif, vieetj...");
+        test.setHint("Gõ thử dduwojc, bawngggg, vuốt thử nhuw, nguowif...");
         test.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
                 | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         style(test);
@@ -65,6 +69,33 @@ public final class GboardVietExtrasSettingsActivity extends Activity {
                     ClipData.newPlainText("Gboard Việt+", Diagnostics.report(this)));
             KeyboardHost.toast(this, "Đã chép, dán vào khung chat để gửi");
         });
+    }
+
+    private void addTyping() {
+        boolean telex = KeyboardHost.has(this, ExtrasSettings.FEATURE_SWIPE);
+        boolean language = KeyboardHost.has(this, ExtrasSettings.FEATURE_LANGUAGE_KEY);
+        boolean trackpad = KeyboardHost.has(this, ExtrasSettings.FEATURE_TRACKPAD);
+        if (!telex && !language && !trackpad) return;
+        heading("Gõ phím");
+        if (telex) {
+            toggle("Tự sửa ưo thành ươ: đưojc ra được", ExtrasSettings.KEY_HORN, true);
+            toggle("Kéo dài chữ vẫn giữ dấu: bawngggg ra bănggggg", ExtrasSettings.KEY_TAILS, true);
+        }
+        if (language) {
+            toggle("Giữ phím phẩy để đổi ngôn ngữ, thay nút emoji",
+                    ExtrasSettings.KEY_LANGUAGE_KEY, true);
+        }
+        SharedPreferences gboard = trackpad
+                ? GboardFlagRuntimeContext.preferencesOrNull(this) : null;
+        if (gboard != null) {
+            GboardCursorTrackpadSettings.ensureDefault(gboard);
+            toggle(gboard, "Giữ phím cách để di con trỏ",
+                    GboardCursorTrackpadSettings.PREF_KEY_ENABLED,
+                    GboardCursorTrackpadSettings.DEFAULT_ENABLED);
+        }
+        if (language || gboard != null) {
+            note("Hai mục cuối đổi xong thì đóng bàn phím rồi mở lại.");
+        }
     }
 
     private void addSwipe() {
@@ -161,6 +192,11 @@ public final class GboardVietExtrasSettingsActivity extends Activity {
 
     @SuppressWarnings("UseSwitchCompatOrMaterialCode")
     private void toggle(String text, String key, boolean fallback) {
+        toggle(prefs, text, key, fallback);
+    }
+
+    @SuppressWarnings("UseSwitchCompatOrMaterialCode")
+    private void toggle(SharedPreferences prefs, String text, String key, boolean fallback) {
         Switch view = new Switch(this);
         view.setText(text);
         view.setMinHeight(dp(48));

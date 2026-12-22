@@ -1,11 +1,15 @@
 package dev.jason.gboardpatches.extension.vietextras;
 
+import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Decodes a swipe over a QWERTY layout into Vietnamese words spelled with Telex keys.
@@ -91,7 +95,8 @@ final class TelexDecoder {
     private static final float PATH_WEIGHT = 3f;
     private static final float KEY_WEIGHT = 2.5f;
     private static final float END_WEIGHT = 6f;
-    private static final float PAIR_BONUS = 1.6f;
+    /** Against where the finger went. Measured with sentences from chats. */
+    private static final float LANGUAGE_WEIGHT = 0.8f;
 
     private static final float ROW = 1.15f;
     private static final float STEP = 0.2f;
@@ -122,18 +127,33 @@ final class TelexDecoder {
     private final float[] priors;
     private final int vietnamese;
     private final Map<String, Integer> index = new HashMap<>();
+    /** For each word those that often come after it, sorted, and how much that is worth. */
     private final int[][] followers;
+    private final byte[][] gains;
+    /** Vietnamese syllables without their tones, and everything they can begin with. */
+    private final Set<String> syllables = new HashSet<>();
+    private final Set<String> starts = new HashSet<>();
     private final List<List<Template>> byFirst = new ArrayList<>();
     private int longest;
 
-    TelexDecoder(String[] words, float[] priors, int vietnamese, int[][] followers) {
+    TelexDecoder(String[] words, float[] priors, int vietnamese,
+            int[][] followers, byte[][] gains) {
         this.words = words;
         this.priors = priors;
         this.vietnamese = vietnamese;
         this.followers = followers;
+        this.gains = gains;
         for (int i = 0; i < 26; i++) byFirst.add(new ArrayList<>());
         for (int i = 0; i < words.length; i++) {
             index.put(words[i], i);
+            if (i < vietnamese) {
+                String plain = withoutTones(words[i]);
+                if (syllables.add(plain)) {
+                    for (int end = 1; end <= plain.length(); end++) {
+                        starts.add(plain.substring(0, end));
+                    }
+                }
+            }
             for (Map.Entry<String, Float> spelling : spellings(words[i]).entrySet()) {
                 byte[] keys = keys(spelling.getKey());
                 if (keys != null && keys.length > 1) {
@@ -148,6 +168,27 @@ final class TelexDecoder {
         return index.containsKey(word);
     }
 
+    /** Whatever its tone. Also "đm" and the like, which are in no dictionary. */
+    boolean isSyllable(String word) {
+        String plain = withoutTones(word);
+        return syllables.contains(plain) || plain.matches("\u0111[bcdghklmnpqrstvx]{1,3}");
+    }
+
+    /** True if a syllable begins like this, whatever its tone. */
+    boolean isStart(String letters) {
+        return starts.contains(withoutTones(letters));
+    }
+
+    /** Small letters, with the marks that make another letter but without tones. */
+    static String withoutTones(String word) {
+        String parts = Normalizer.normalize(word.toLowerCase(Locale.ROOT), Normalizer.Form.NFD);
+        StringBuilder result = new StringBuilder();
+        for (int i = 0; i < parts.length(); i++) {
+            if (TONES.indexOf(parts.charAt(i)) < 0) result.append(parts.charAt(i));
+        }
+        return Normalizer.normalize(result, Normalizer.Form.NFC);
+    }
+
     /** Telex key strings for a word, doubled keys included, with a penalty for each. */
     static Map<String, Float> spellings(String word) {
         StringBuilder inline = new StringBuilder();
@@ -155,7 +196,7 @@ final class TelexDecoder {
         StringBuilder bare = new StringBuilder();
         StringBuilder marks = new StringBuilder();
         String tone = "";
-        String decomposed = java.text.Normalizer.normalize(word, java.text.Normalizer.Form.NFD);
+        String decomposed = Normalizer.normalize(word, Normalizer.Form.NFD);
         for (int i = 0; i < decomposed.length(); i++) {
             char c = decomposed.charAt(i);
             int t = TONES.indexOf(c);
@@ -185,8 +226,10 @@ final class TelexDecoder {
         // Lowest penalty wins when two spellings are the same keys.
         add(result, inline + tone, 0f);
         add(result, inline.toString().replace("uwow", "uow") + tone, 0f);
+        add(result, inline.toString().replace("uwow", "uwo") + tone, 0f);
         add(result, innerTone.toString(), PENALTY_INNER_TONE);
         add(result, innerTone.toString().replace("uwow", "uow"), PENALTY_INNER_TONE);
+        add(result, innerTone.toString().replace("uwow", "uwo"), PENALTY_INNER_TONE);
         add(result, bare.toString() + marks + tone, PENALTY_END_MARKS);
         add(result, bare + tone, PENALTY_NO_MARKS * 0.6f);
         add(result, inline.toString().replace("uwow", "uow"), PENALTY_NO_MARKS * 0.8f);
@@ -215,7 +258,10 @@ final class TelexDecoder {
         return result;
     }
 
-    /** Best candidates first. A sloppy swipe still gives the words that resemble it most. */
+    /**
+     * Best candidates first. {@code previous} is the word before, or null at the start of a
+     * sentence. A sloppy swipe still gives the words that resemble it most.
+     */
     List<Candidate> decode(
             float[] xs, float[] ys, int count, Layout keys, String previous, int limit) {
         Layout layout = keys.along(xs, ys, count);
@@ -248,9 +294,9 @@ final class TelexDecoder {
         resample(xs, ys, count, sx, sy, length, px, py);
         float spacing = length / (n - 1);
 
-        Integer previousIndex = previous == null ? null : index.get(previous);
-        int[] follow = previousIndex != null && previousIndex < followers.length
-                ? followers[previousIndex] : null;
+        Integer context = previous == null ? Integer.valueOf(vietnamese) : index.get(previous);
+        if (context != null && previous != null && context >= vietnamese) context = null;
+        int[] follow = context == null ? null : followers[context];
 
         float[] best = new float[words.length];
         float[] bestSpatial = new float[words.length];
@@ -274,11 +320,11 @@ final class TelexDecoder {
                 if (Math.abs(ideal - length) > slack + slackPerKey * Math.max(ideal, length)) {
                     continue;
                 }
-                float language = priors[template.word] + template.penalty;
+                float language = priors[template.word];
+                int found = follow == null ? -1 : Arrays.binarySearch(follow, template.word);
+                if (found >= 0) language -= gains[context][found] / 5f;
+                language = LANGUAGE_WEIGHT * language + template.penalty;
                 if (template.word >= vietnamese) language += PENALTY_ENGLISH;
-                if (follow != null && Arrays.binarySearch(follow, template.word) >= 0) {
-                    language -= PAIR_BONUS;
-                }
                 float cap = Math.min(best[template.word], leader + 9f);
                 if (language >= cap) continue;
                 float spatial = align(

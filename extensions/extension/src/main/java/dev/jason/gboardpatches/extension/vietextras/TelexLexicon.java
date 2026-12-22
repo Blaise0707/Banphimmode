@@ -39,17 +39,23 @@ final class TelexLexicon {
         read(TelexLexiconData.ENGLISH, words, costs);
 
         String pairs = String.join("", TelexLexiconData.PAIRS);
-        int[][] followers = new int[vietnamese][];
+        // After each word, and last at the start of a sentence.
+        int[][] followers = new int[vietnamese + 1][];
+        byte[][] gains = new byte[vietnamese + 1][];
         int position = 0;
-        for (int i = 0; i < vietnamese; i++) {
-            followers[i] = new int[pairs.charAt(position++) - 0x100];
-            for (int j = 0; j < followers[i].length; j++) {
+        for (int i = 0; i <= vietnamese; i++) {
+            int count = pairs.charAt(position++) - 0x100;
+            followers[i] = new int[count];
+            gains[i] = new byte[count];
+            for (int j = 0; j < count; j++) {
                 followers[i][j] = pairs.charAt(position++) - 0x100;
+                gains[i][j] = (byte) (pairs.charAt(position++) - 33);
             }
         }
         float[] priors = new float[costs.size()];
         for (int i = 0; i < priors.length; i++) priors[i] = costs.get(i);
-        decoder = new TelexDecoder(words.toArray(new String[0]), priors, vietnamese, followers);
+        decoder = new TelexDecoder(words.toArray(new String[0]), priors, vietnamese,
+                followers, gains);
         return decoder;
     }
 

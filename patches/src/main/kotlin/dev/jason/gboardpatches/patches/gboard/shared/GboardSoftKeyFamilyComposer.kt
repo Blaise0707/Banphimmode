@@ -84,6 +84,12 @@ internal enum class GboardSoftKeyFamilyFeature(
             RuntimeCallId.ADD_SYMBOLS_SOFT_KEY_RUNTIME_PATCH_SOFT_KEY_METADATA,
         ),
     ),
+    LANGUAGE_KEY(
+        beforeOrder = 800,
+        afterOrder = 500,
+        beforeRuntimeCalls = listOf(RuntimeCallId.VIET_EXTRAS_RUNTIME_PATCH_SOFT_KEY),
+        afterRuntimeCalls = listOf(RuntimeCallId.VIET_EXTRAS_RUNTIME_SOFT_KEY_BOUND),
+    ),
     ZHUYIN_BOTTOM_ROW(
         beforeOrder = null,
         afterOrder = 300,
@@ -338,6 +344,7 @@ internal fun GboardSoftKeyFamilyFeature.beforeDelegate(): String = when (this) {
     GboardSoftKeyFamilyFeature.HIDE_LONG_PRESS_ACCENTS,
     GboardSoftKeyFamilyFeature.ZHUYIN_SLIDE,
     GboardSoftKeyFamilyFeature.CUSTOM_SYMBOLS,
+    GboardSoftKeyFamilyFeature.LANGUAGE_KEY,
     -> metadataTransformDelegate(beforeRuntimeCalls.single(), "p0, p1")
     GboardSoftKeyFamilyFeature.LONG_PRESS_QUICK_ACTIONS ->
         metadataTransformDelegate(beforeRuntimeCalls.single(), "p1, p0")
@@ -358,6 +365,7 @@ internal fun GboardSoftKeyFamilyFeature.afterDelegate(): String = when (this) {
         emitSoftKeyRuntimeCall(afterRuntimeCalls.single(), "p0, p1")
     GboardSoftKeyFamilyFeature.ZHUYIN_BOTTOM_ROW,
     GboardSoftKeyFamilyFeature.ZHUYIN_TOGGLE,
+    GboardSoftKeyFamilyFeature.LANGUAGE_KEY,
     -> emitSoftKeyRuntimeCall(afterRuntimeCalls.single(), "p0")
     else -> error("$this has no after-stock contribution")
 }

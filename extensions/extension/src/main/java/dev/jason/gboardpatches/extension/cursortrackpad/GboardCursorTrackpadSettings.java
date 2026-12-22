@@ -5,15 +5,20 @@ import android.content.SharedPreferences;
 import dev.jason.gboardpatches.extension.flagsettings.GboardBooleanFlagSettings;
 
 public final class GboardCursorTrackpadSettings {
-    public static final String PREF_KEY_ENABLED = "pref_force_cursor_trackpad_mode";
-    public static final boolean DEFAULT_ENABLED = false;
+    /** Not the key of the original patch: opening its screen stored "off" there. */
+    public static final String PREF_KEY_ENABLED = "pref_viet_space_trackpad";
+    public static final boolean DEFAULT_ENABLED = true;
 
     private GboardCursorTrackpadSettings() {
     }
 
     public static boolean readEnabled(SharedPreferences preferences) {
-        return GboardBooleanFlagSettings.readEnabled(
-                preferences, PREF_KEY_ENABLED, DEFAULT_ENABLED);
+        // Asked while typing, so without the copy of all settings that readEnabled() makes.
+        try {
+            return preferences != null && preferences.getBoolean(PREF_KEY_ENABLED, DEFAULT_ENABLED);
+        } catch (ClassCastException e) {
+            return DEFAULT_ENABLED;
+        }
     }
 
     public static void ensureDefault(SharedPreferences preferences) {

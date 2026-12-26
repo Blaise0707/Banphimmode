@@ -27,9 +27,15 @@ import java.util.function.IntConsumer;
 
 import dev.jason.gboardpatches.extension.cursortrackpad.GboardCursorTrackpadSettings;
 import dev.jason.gboardpatches.extension.flagsettings.GboardFlagRuntimeContext;
+import dev.jason.gboardpatches.extension.keypresshaptics.GboardKeypressHapticsSettings;
+import dev.jason.gboardpatches.extension.keypresshaptics.GboardKeypressHapticsSupport;
+import dev.jason.gboardpatches.extension.settings.GboardPatchesSettings;
 
 /** Settings for the features in this package. */
 public final class GboardVietExtrasSettingsActivity extends Activity {
+    private static final int REQUEST_SAVE = 1;
+    private static final int REQUEST_LOAD = 2;
+
     private LinearLayout screen;
     private LinearLayout page;
     private KeyboardTheme theme;
@@ -60,6 +66,8 @@ public final class GboardVietExtrasSettingsActivity extends Activity {
             toggle("Bật khi bàn phím đang mở", ExtrasSettings.KEY_SHAKE, true);
         }
 
+        addBackup();
+
         heading("Thử tại đây");
         EditText test = new EditText(this);
         test.setHint("Gõ thử dduwojc, bawngggg, vuốt thử nhuw, nguowif...");
@@ -85,8 +93,45 @@ public final class GboardVietExtrasSettingsActivity extends Activity {
             toggle("Tự sửa ưo thành ươ: đưojc ra được", ExtrasSettings.KEY_HORN, true);
             toggle("Kéo dài chữ vẫn giữ dấu: bawngggg ra bănggggg", ExtrasSettings.KEY_TAILS, true);
         }
+        if (KeyboardHost.has(this, ExtrasSettings.FEATURE_SHORTCUTS)) {
+            toggle("Tính nhẩm: gõ 125*3 hiện = 375 ở hàng gợi ý",
+                    ExtrasSettings.KEY_CALCULATOR, true);
+        }
+        if (KeyboardHost.has(this, ExtrasSettings.FEATURE_HAPTICS)) addHaptics();
         if (language) addCommaKey();
         if (trackpad) addSpaceBar();
+    }
+
+    private void addBackup() {
+        heading("Sao lưu");
+        note("Gói sticker, từ gắn cho sticker, gõ tắt, từ đã học, mục đã ghim trong bảng nhớ tạm "
+                + "và cài đặt vào một file. File này là của riêng bạn, đừng gửi cho người khác. "
+                + "Muốn chia sẻ sticker thì vào Quản lý sticker.");
+        button("Sao lưu ra file", v -> ask(BackupScreens.chooseTarget(), REQUEST_SAVE));
+        note("");
+        button("Nạp từ file", v -> ask(BackupScreens.chooseSource(), REQUEST_LOAD));
+    }
+
+    private void ask(Intent intent, int request) {
+        try {
+            startActivityForResult(intent, request);
+        } catch (RuntimeException e) {
+            KeyboardHost.toast(this, "Máy này không có trình chọn file");
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (result != RESULT_OK || data == null || data.getData() == null) return;
+        if (request == REQUEST_SAVE) BackupScreens.save(this, data.getData());
+        if (request == REQUEST_LOAD) {
+            BackupScreens.offer(this, data.getData(), () -> {
+                // Leaving the screen would write the old ones over those from the file.
+                shortcuts = null;
+                recreate();
+            });
+        }
     }
 
     private void addCommaKey() {
@@ -112,6 +157,17 @@ public final class GboardVietExtrasSettingsActivity extends Activity {
         note("Đổi xong thì đóng bàn phím rồi mở lại.");
     }
 
+    /** Read by Gboard itself, so it is kept where the patch for it looks. */
+    private void addHaptics() {
+        SharedPreferences patches = GboardPatchesSettings.preferences(this);
+        toggle(patches, "Rung phím theo độ mạnh, chỉnh ở Lựa chọn ưu tiên của Gboard",
+                GboardKeypressHapticsSettings.PREF_KEY_ENABLED,
+                GboardKeypressHapticsSettings.readEnabled(patches));
+        note(Boolean.FALSE.equals(GboardKeypressHapticsSupport.read(this))
+                ? "Máy này không có kiểu rung đó, Gboard sẽ giữ kiểu rung cũ."
+                : "Bật tắt xong phải Buộc dừng app rồi mở lại mới ăn.");
+    }
+
     private void addSwipe() {
         heading("Vuốt kiểu Telex");
         note("Vuốt qua đủ các phím Telex: nhuw ra như, nguowif ra người. "
@@ -119,6 +175,8 @@ public final class GboardVietExtrasSettingsActivity extends Activity {
         String[] names = {"Tự động, chỉ khi gõ tiếng Việt", "Luôn bật", "Tắt"};
         choices(names, Arrays.asList(0, 1, 2), ExtrasSettings.swipeMode(this), mode ->
                 prefs.edit().putInt(ExtrasSettings.KEY_SWIPE_MODE, mode).apply());
+        toggle("Vuốt liền câu: lướt xuống phím cách để sang từ mới",
+                ExtrasSettings.KEY_SWIPE_PHRASES, true);
         toggle("Hiện các từ gần đúng sau khi vuốt", ExtrasSettings.KEY_SWIPE_CHOICES, false);
         button("Quên các từ đã học từ lần sửa", v -> {
             ExtrasSettings.forgetPicks(this);
@@ -147,6 +205,12 @@ public final class GboardVietExtrasSettingsActivity extends Activity {
         toggle("Khung emoji, GIF cao bằng bàn phím",
                 ExtrasSettings.KEY_EQUAL_PANELS, true);
         toggle("Nút sticker trên thanh emoji", ExtrasSettings.KEY_EMOJI_BAR, true);
+        if (KeyboardHost.has(this, ExtrasSettings.FEATURE_SHORTCUTS)) {
+            toggle("Gõ trúng từ đã gắn thì hiện sticker ở hàng gợi ý",
+                    ExtrasSettings.KEY_STICKER_HINTS, true);
+        }
+        note("Gõ chữ trước rồi mới mở khung sticker thì chữ đó thành sticker, chạm để gửi, "
+                + "giữ để lưu vào bộ.");
         button("Quản lý sticker", v ->
                 startActivity(new Intent(this, GboardStickerManagerActivity.class)));
     }
@@ -221,8 +285,12 @@ public final class GboardVietExtrasSettingsActivity extends Activity {
         page.addView(group);
     }
 
-    @SuppressWarnings("UseSwitchCompatOrMaterialCode")
     private void toggle(String text, String key, boolean fallback) {
+        toggle(prefs, text, key, fallback);
+    }
+
+    @SuppressWarnings("UseSwitchCompatOrMaterialCode")
+    private void toggle(SharedPreferences prefs, String text, String key, boolean fallback) {
         Switch view = new Switch(this);
         view.setText(text);
         view.setMinHeight(dp(48));

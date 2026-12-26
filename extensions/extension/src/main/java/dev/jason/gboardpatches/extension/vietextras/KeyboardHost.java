@@ -11,6 +11,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
@@ -91,6 +92,8 @@ final class KeyboardHost {
     private static EditorInfo shownFor;
     private static boolean updateQueued;
     private static PopupWindow chips;
+    /** Shows the words of a swipe that is still going on. */
+    private static PopupWindow phrase;
     private static final Runnable HIDE_CHIPS = KeyboardHost::hideChips;
 
     /** Where the keyboard is in its window: toolbar from top to keysTop, keys down to bottom. */
@@ -682,6 +685,8 @@ final class KeyboardHost {
         StickerPanel.onKeyboardHidden();
         ShakeToUndo.onKeyboardHidden();
         hideChips();
+        hidePhrase();
+        TypingHints.stop();
         shownFor = null;
         anchorRef = new WeakReference<>(null);
     }
@@ -780,6 +785,8 @@ final class KeyboardHost {
     static void showChips(View anchor, List<String> labels, List<String> icons, long durationMs,
             IntConsumer onPick) {
         hideChips();
+        hidePhrase();
+        TypingHints.hide();
         Frame frame = frame();
         if (frame == null) return;
         Context context = anchor.getContext();
@@ -830,6 +837,43 @@ final class KeyboardHost {
         MAIN.postDelayed(HIDE_CHIPS, durationMs);
     }
 
+    /** The words of the swipe so far, in place of the suggestions. */
+    static void showPhrase(View anchor, String text) {
+        if (phrase != null) {
+            ((TextView) phrase.getContentView()).setText(text);
+            return;
+        }
+        hideChips();
+        TypingHints.hide();
+        Frame frame = frame();
+        if (frame == null) return;
+        KeyboardTheme theme = KeyboardTheme.current(anchor.getContext());
+        TextView view = new TextView(anchor.getContext());
+        view.setText(text);
+        view.setTextSize(18);
+        view.setTextColor(theme.text);
+        view.setSingleLine(true);
+        // What was written last is what matters.
+        view.setEllipsize(TextUtils.TruncateAt.START);
+        view.setGravity(Gravity.CENTER);
+        view.setBackgroundColor(theme.background);
+        view.setPadding(dp(anchor, 16), 0, dp(anchor, 16), 0);
+        PopupWindow popup = popup(view, frame.width, frame.keysTop - frame.top);
+        popup.setTouchable(false);
+        popup.showAtLocation(anchor, Gravity.TOP | Gravity.LEFT, frame.x, frame.top);
+        phrase = popup;
+    }
+
+    /** Something already stands in place of the suggestions. */
+    static boolean hasPopup() {
+        return chips != null || phrase != null;
+    }
+
+    static void hidePhrase() {
+        dismiss(phrase);
+        phrase = null;
+    }
+
     static void hideChips() {
         MAIN.removeCallbacks(HIDE_CHIPS);
         dismiss(chips);
@@ -867,7 +911,8 @@ final class KeyboardHost {
     }
 
     static void toast(Context context, String message) {
-        Toast.makeText(context.getApplicationContext(), message, Toast.LENGTH_SHORT).show();
+        Toast.makeText(context.getApplicationContext(), message,
+                message.length() > 40 ? Toast.LENGTH_LONG : Toast.LENGTH_SHORT).show();
     }
 
     static int dp(View view, int value) {

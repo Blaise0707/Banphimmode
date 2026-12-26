@@ -70,8 +70,16 @@ final class TelexSwipe {
         /** What the keys showed: 1 capitals, -1 small letters, 0 unknown. */
         final int shown;
         final boolean shift;
+        /** Null if every swipe is to be one word. */
+        final TelexPhrase phrase;
+        /** The finger has come back from the space bar since the words were last shown. */
+        boolean grown;
+        boolean asked;
+        String previous;
 
-        Track(View view, MotionEvent event, int index, TelexDecoder.Layout layout, int first) {
+        Track(View view, MotionEvent event, int index, TelexDecoder.Layout layout, int first,
+                boolean phrases) {
+            phrase = phrases ? new TelexPhrase(layout) : null;
             this.view = view;
             this.first = first;
             this.layout = layout;
@@ -102,6 +110,7 @@ final class TelexSwipe {
             }
             xs[count] = x;
             ys[count] = y;
+            if (phrase != null && phrase.add(ys, count)) grown = true;
             count++;
             travel = Math.max(travel, (float) Math.hypot(
                     (x - xs[0]) / layout.keyWidth, 1.15f * (y - ys[0]) / layout.keyHeight));
@@ -137,6 +146,8 @@ final class TelexSwipe {
     private static long layoutUntil;
 
     private static String lastWord;
+    /** The words before it in the same swipe. */
+    private static final List<String> EARLIER = new ArrayList<>();
     /** Deleted right after it was swiped: the same swipe should give something else. */
     private static String rejected;
     private static long rejectedAt;
@@ -154,6 +165,7 @@ final class TelexSwipe {
     private static int forced;
     private static int taken;
     private static int empty;
+    private static int phrases;
     private static final Map<String, Integer> MISSED = new TreeMap<>();
     private static String refusal;
 
@@ -167,7 +179,7 @@ final class TelexSwipe {
     }
 
     static String status() {
-        return done + " words, " + forced + " started here, " + taken + " taken over, " + empty
+        return done + " words, " + phrases + " phrases, " + forced + " started here, " + taken + " taken over, " + empty
                 + " without result, passed on " + MISSED;
     }
 
@@ -228,9 +240,15 @@ final class TelexSwipe {
                     }
                     track.ended = true;
                 }
+                if (FINISHED.isEmpty()) KeyboardHost.hidePhrase();
                 break;
             default:
                 break;
+        }
+        for (Track track : TRACKS) {
+            if (!track.grown || track.ended || !track.isSwipe()) continue;
+            track.grown = false;
+            KeyboardHost.MAIN.post(() -> KeyboardHost.attempt("phrase", () -> preview(track)));
         }
         return swallowing && result == event ? null : result;
     }
@@ -251,9 +269,12 @@ final class TelexSwipe {
             if (!earlier.ended && earlier.isSwipe()) queue(earlier);
         }
         queue(track);
-        if (track.started || swallowing) return event;
+        // Gboard may think of the space bar in its own way, so it does not get to end a phrase.
+        boolean phrase = track.phrase != null && track.phrase.hasCuts()
+                && event.getActionMasked() == MotionEvent.ACTION_UP;
+        if (track.started && !phrase || swallowing) return event;
         // To Gboard this was a tap or nothing. Without this it would type a letter as well.
-        taken++;
+        if (!track.started) taken++;
         swallowing = true;
         MotionEvent cancel = MotionEvent.obtain(event);
         cancel.setAction(MotionEvent.ACTION_CANCEL);
@@ -289,6 +310,26 @@ final class TelexSwipe {
             refusal = null;
         }
         return swiped;
+    }
+
+    /** What the finger has written so far, while it goes on. */
+    private static void preview(Track track) {
+        TelexDecoder decoder = TelexLexicon.loaded();
+        // Forgotten if the keyboard has changed since.
+        if (track.ended || decoder == null || TRACKS.size() != 1 || TRACKS.get(0) != track) return;
+        InputMethodService service = service(track.view);
+        InputConnection connection = service == null ? null : service.getCurrentInputConnection();
+        if (connection == null) return;
+        if (!track.asked) {
+            track.asked = true;
+            CharSequence before = connection.getTextBeforeCursor(48, 0);
+            track.previous = before == null ? null : previousWord(before.toString());
+        }
+        List<String> words =
+                track.phrase.soFar(decoder, track.xs, track.ys, track.previous);
+        if (words.isEmpty()) return;
+        track.view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+        KeyboardHost.showPhrase(track.view, String.join(" ", words));
     }
 
     private static void queue(Track finished) {
@@ -355,7 +396,7 @@ final class TelexSwipe {
         startedOnSpace = event.getY() > layout.y['z' - 'a'] + layout.keyHeight * 0.6f;
         if (lastWord != null && isOnBackspace(event.getX(), event.getY())) {
             String word = lastWord;
-            if (replaceLastWord(service, "")) {
+            if (deleteLastWord(service)) {
                 rejected = word;
                 rejectedAt = SystemClock.uptimeMillis();
                 swallowing = true;
@@ -411,7 +452,8 @@ final class TelexSwipe {
             refusal = "other language";
             return;
         }
-        TRACKS.add(new Track(view, event, index, layout, letter));
+        TRACKS.add(new Track(view, event, index, layout, letter,
+                TRACKS.isEmpty() && ExtrasSettings.swipePhrases(service)));
     }
 
     static boolean typesVietnamese(InputMethodService service) {
@@ -465,6 +507,7 @@ final class TelexSwipe {
     }
 
     private static void finish(Track swipe) {
+        KeyboardHost.hidePhrase();
         InputMethodService service = service(swipe.view);
         InputConnection connection = service == null ? null : service.getCurrentInputConnection();
         TelexDecoder decoder = TelexLexicon.loaded();
@@ -475,15 +518,18 @@ final class TelexSwipe {
 
         connection.beginBatchEdit();
         List<String> words;
+        List<String> earlier = new ArrayList<>();
         try {
             connection.finishComposingText();
             CharSequence before = connection.getTextBeforeCursor(48, 0);
-            words = decode(service, decoder, swipe, before == null ? "" : before.toString());
+            words = decode(service, decoder, swipe, before == null ? "" : before.toString(),
+                    earlier);
             if (words.isEmpty()) {
                 empty++;
                 return;
             }
             done++;
+            if (!earlier.isEmpty()) phrases++;
             // No answer means a busy app, not an empty field.
             if (before == null ? lastWord != null : needsSpace(before)) {
                 connection.commitText(" ", 1);
@@ -491,31 +537,51 @@ final class TelexSwipe {
             EditorInfo info = service.getCurrentInputEditorInfo();
             if (wantsCapital(swipe, info != null
                     && connection.getCursorCapsMode(info.inputType) != 0)) {
-                for (int i = 0; i < words.size(); i++) words.set(i, capitalize(words.get(i)));
+                List<String> first = earlier.isEmpty() ? words : earlier.subList(0, 1);
+                for (int i = 0; i < first.size(); i++) first.set(i, capitalize(first.get(i)));
             }
-            if (words.size() > 1 && words.get(0).equalsIgnoreCase(rejected)
+            if (words.size() > 1 && earlier.isEmpty() && words.get(0).equalsIgnoreCase(rejected)
                     && SystemClock.uptimeMillis() - rejectedAt < REJECTED_MS) {
                 words.add(words.remove(0));
             }
             rejected = null;
             shiftUsed = false;
             lastWord = words.get(0);
-            connection.commitText(lastWord, 1);
+            EARLIER.clear();
+            EARLIER.addAll(earlier);
+            earlier.add(lastWord);
+            connection.commitText(String.join(" ", earlier), 1);
         } finally {
             connection.endBatchEdit();
         }
         if (ExtrasSettings.swipeChoices(service)) showChoices(swipe.view, service, words);
     }
 
-    private static List<String> decode(
-            Context context, TelexDecoder decoder, Track swipe, String before) {
+    /** The candidates for the last word. Those before it go into {@code earlier}. */
+    private static List<String> decode(Context context, TelexDecoder decoder, Track swipe,
+            String before, List<String> earlier) {
         String previous = previousWord(before);
+        if (swipe.phrase != null && swipe.phrase.hasCuts()) {
+            List<List<String>> phrase = swipe.phrase.finish(
+                    decoder, swipe.xs, swipe.ys, swipe.count, previous, CHOICES + 3);
+            if (phrase != null) {
+                for (String word : phrase.get(0)) {
+                    String learned = ExtrasSettings.learnedPick(context, word);
+                    earlier.add(learned == null ? word : learned);
+                }
+                return preferLearned(context, phrase.get(1));
+            }
+        }
         List<String> words = new ArrayList<>();
         for (TelexDecoder.Candidate candidate
                 : decoder.decode(swipe.xs, swipe.ys, swipe.count, swipe.layout, previous,
                         CHOICES + 3)) {
             words.add(candidate.word);
         }
+        return preferLearned(context, words);
+    }
+
+    private static List<String> preferLearned(Context context, List<String> words) {
         if (!words.isEmpty()) {
             String learned = ExtrasSettings.learnedPick(context, words.get(0));
             if (learned != null && words.remove(learned)) words.add(0, learned);
@@ -569,6 +635,29 @@ final class TelexSwipe {
         EditorInfo info = service.getCurrentInputEditorInfo();
         return info != null
                 && (info.imeOptions & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) == 0;
+    }
+
+    /** With the space before it if it was one of several, so that the next one can follow. */
+    private static boolean deleteLastWord(InputMethodService service) {
+        if (EARLIER.isEmpty()) return replaceLastWord(service, "");
+        String before = EARLIER.remove(EARLIER.size() - 1);
+        InputConnection connection = service.getCurrentInputConnection();
+        String end = before + " " + lastWord;
+        CharSequence text = connection == null
+                ? null : connection.getTextBeforeCursor(end.length(), 0);
+        if (text == null || !end.contentEquals(text)) {
+            EARLIER.clear();
+            return replaceLastWord(service, "");
+        }
+        connection.beginBatchEdit();
+        try {
+            connection.finishComposingText();
+            connection.deleteSurroundingText(lastWord.length() + 1, 0);
+        } finally {
+            connection.endBatchEdit();
+        }
+        lastWord = before;
+        return true;
     }
 
     private static boolean replaceLastWord(InputMethodService service, String replacement) {
@@ -649,6 +738,7 @@ final class TelexSwipe {
     }
 
     static void reset() {
+        KeyboardHost.hidePhrase();
         TRACKS.clear();
         touched = null;
         swallowing = false;

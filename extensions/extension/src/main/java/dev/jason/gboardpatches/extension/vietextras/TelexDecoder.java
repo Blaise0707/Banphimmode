@@ -22,13 +22,16 @@ import java.util.Set;
 final class TelexDecoder {
     static final class Candidate implements Comparable<Candidate> {
         final String word;
+        /** Its place in the word list. */
+        final int id;
         /** Negative log likelihood; lower is better. */
         final float cost;
         /** Part of the cost that comes from the finger missing the keys. */
         final float spatial;
 
-        Candidate(String word, float cost, float spatial) {
+        Candidate(String word, int id, float cost, float spatial) {
             this.word = word;
+            this.id = id;
             this.cost = cost;
             this.spatial = spatial;
         }
@@ -93,15 +96,17 @@ final class TelexDecoder {
     }
 
     private static final float PATH_WEIGHT = 3f;
-    private static final float KEY_WEIGHT = 2.5f;
+    static final float KEY_WEIGHT = 2.5f;
     private static final float END_WEIGHT = 6f;
     /** Against where the finger went. Measured with sentences from chats. */
     private static final float LANGUAGE_WEIGHT = 0.8f;
 
-    private static final float ROW = 1.15f;
+    static final float ROW = 1.15f;
     private static final float STEP = 0.2f;
     private static final int MAX_POINTS = 160;
     private static final float END_RADIUS = 1.6f;
+    /** Between two spaces every letter is an inner one, and there are far more words to look at. */
+    private static final float INNER_RADIUS = 1.1f;
     private static final float PENALTY_INNER_TONE = 0.3f;
     private static final float PENALTY_END_MARKS = 0.7f;
     /** People who mean a doubled letter usually linger on it; a clean swipe hints otherwise. */
@@ -111,13 +116,28 @@ final class TelexDecoder {
     private static final String TONES = "\u0300\u0301\u0309\u0303\u0323";
     private static final String TONE_KEYS = "fsrxj";
 
+    /** Stand for the places on the space bar where the finger came from and went to. */
+    private static final int FROM_SPACE = 26;
+    private static final int TO_SPACE = 27;
+    /** For {@link #context}: nothing is known about the word before. */
+    static final int NO_CONTEXT = -1;
+
     private static final class Template {
+        /** The letters, between {@link #FROM_SPACE} and {@link #TO_SPACE}. */
         final byte[] keys;
         final int word;
         final float penalty;
+        /** A bit for each letter in it. */
+        final int letters;
 
-        Template(byte[] keys, int word, float penalty) {
-            this.keys = keys;
+        Template(byte[] letters, int word, float penalty) {
+            keys = new byte[letters.length + 2];
+            keys[0] = FROM_SPACE;
+            keys[letters.length + 1] = TO_SPACE;
+            System.arraycopy(letters, 0, keys, 1, letters.length);
+            int bits = 0;
+            for (byte letter : letters) bits |= 1 << letter;
+            this.letters = bits;
             this.word = word;
             this.penalty = penalty;
         }
@@ -156,12 +176,58 @@ final class TelexDecoder {
             }
             for (Map.Entry<String, Float> spelling : spellings(words[i]).entrySet()) {
                 byte[] keys = keys(spelling.getKey());
-                if (keys != null && keys.length > 1) {
+                if (keys != null && keys.length > 0) {
                     byFirst.get(keys[0]).add(new Template(keys, i, spelling.getValue()));
-                    longest = Math.max(longest, keys.length);
+                    longest = Math.max(longest, keys.length + 2);
                 }
             }
         }
+    }
+
+    /** Decodes a few made-up swipes, which makes the ones that follow faster. */
+    void warmUp() {
+        Layout keys = new Layout();
+        keys.keyWidth = 100;
+        keys.keyHeight = 150;
+        String[] rows = {"qwertyuiop", "asdfghjkl", "zxcvbnm"};
+        for (int row = 0; row < rows.length; row++) {
+            for (int i = 0; i < rows[row].length(); i++) {
+                keys.x[rows[row].charAt(i) - 'a'] = (i + 0.5f + new float[]{0, 0.5f, 1.5f}[row]) * 100;
+                keys.y[rows[row].charAt(i) - 'a'] = (row + 0.5f) * 150;
+            }
+        }
+        for (int round = 0; round < 24; round++) {
+            String word = new String[]{"khong", "duocj", "nguwoif", "nhuw"}[round % 4];
+            float[] xs = new float[word.length() * 12];
+            float[] ys = new float[xs.length];
+            for (int i = 0; i < xs.length; i++) {
+                int from = word.charAt(i / 12) - 'a';
+                int to = word.charAt(Math.min(word.length() - 1, i / 12 + 1)) - 'a';
+                float part = i % 12 / 12f;
+                xs[i] = keys.x[from] + part * (keys.x[to] - keys.x[from]);
+                ys[i] = keys.y[from] + part * (keys.y[to] - keys.y[from]);
+            }
+            decode(xs, ys, xs.length, keys, vietnamese, 6, round % 3 == 1, round % 3 != 0);
+        }
+    }
+
+    /** For {@link #gain}. {@code previous} is null at the start of a sentence. */
+    int context(String previous) {
+        if (previous == null) return vietnamese;
+        Integer id = index.get(previous);
+        return id == null ? NO_CONTEXT : context(id);
+    }
+
+    /** The same after a word from the list. */
+    int context(int word) {
+        return word < vietnamese ? word : NO_CONTEXT;
+    }
+
+    /** How much more likely this word is after that one. */
+    float gain(int context, int word) {
+        if (context == NO_CONTEXT) return 0;
+        int found = Arrays.binarySearch(followers[context], word);
+        return found < 0 ? 0 : LANGUAGE_WEIGHT * gains[context][found] / 5f;
     }
 
     boolean contains(String word) {
@@ -264,22 +330,29 @@ final class TelexDecoder {
      */
     List<Candidate> decode(
             float[] xs, float[] ys, int count, Layout keys, String previous, int limit) {
+        return decode(xs, ys, count, keys, context(previous), limit, false, false);
+    }
+
+    /** With {@code from} or {@code to}, the finger came from the space bar or went on to it. */
+    List<Candidate> decode(float[] xs, float[] ys, int count, Layout keys, int context, int limit,
+            boolean from, boolean to) {
         Layout layout = keys.along(xs, ys, count);
         List<Candidate> result = decode(
-                xs, ys, count, layout, previous, limit, END_RADIUS, 1.6f, 0.35f);
-        return result.isEmpty()
-                ? decode(xs, ys, count, layout, previous, limit, 3f, 6f, 1f) : result;
+                xs, ys, count, layout, context, limit, from, to, END_RADIUS, 1.6f, 0.35f);
+        return !result.isEmpty() || from || to ? result
+                : decode(xs, ys, count, layout, context, limit, false, false, 3f, 6f, 1f);
     }
 
     private List<Candidate> decode(float[] xs, float[] ys, int count, Layout layout,
-            String previous, int limit, float radius, float slack, float slackPerKey) {
+            int context, int limit, boolean from, boolean to,
+            float radius, float slack, float slackPerKey) {
         if (count < 2 || layout.keyWidth <= 0 || layout.keyHeight <= 0) {
             return Collections.emptyList();
         }
         float sx = 1f / layout.keyWidth;
         float sy = ROW / layout.keyHeight;
-        float[] kx = new float[26];
-        float[] ky = new float[26];
+        float[] kx = new float[28];
+        float[] ky = new float[28];
         for (int i = 0; i < 26; i++) {
             kx[i] = layout.x[i] * sx;
             ky[i] = layout.y[i] * sy;
@@ -294,57 +367,113 @@ final class TelexDecoder {
         resample(xs, ys, count, sx, sy, length, px, py);
         float spacing = length / (n - 1);
 
-        Integer context = previous == null ? Integer.valueOf(vietnamese) : index.get(previous);
-        if (context != null && previous != null && context >= vietnamese) context = null;
-        int[] follow = context == null ? null : followers[context];
+        kx[FROM_SPACE] = px[0];
+        ky[FROM_SPACE] = py[0];
+        kx[TO_SPACE] = px[n - 1];
+        ky[TO_SPACE] = py[n - 1];
+        // Far from every point of the swipe, a letter is not in the word. And it cannot cost less
+        // than at the point next to it. For each letter and point, "next" has the first point from
+        // there on that is close to the letter, or n.
+        int near = 0;
+        float reach = from || to ? Math.min(radius, INNER_RADIUS) : radius;
+        float[] least = new float[28];
+        short[] next = new short[26 * (n + 1)];
+        for (int i = 0; i < 26; i++) {
+            float distance = Float.MAX_VALUE;
+            next[i * (n + 1) + n] = (short) n;
+            for (int p = n - 1; p >= 0; p--) {
+                float here = distance2(px[p], py[p], kx[i], ky[i]);
+                next[i * (n + 1) + p] = here <= reach * reach
+                        ? (short) p : next[i * (n + 1) + p + 1];
+                distance = Math.min(distance, here);
+            }
+            if (distance <= reach * reach) near |= 1 << i;
+            least[i] = KEY_WEIGHT * distance;
+        }
+
+        float[] apart = new float[28 * 28];
+        for (int a = 0; a < 28; a++) {
+            for (int b = 0; b < a; b++) {
+                apart[a * 28 + b] = (float) Math.hypot(kx[a] - kx[b], ky[a] - ky[b]);
+                apart[b * 28 + a] = apart[a * 28 + b];
+            }
+        }
+
+        // The likeliest first, so that most of the others need no closer look.
+        long[] order = new long[256];
+        int found = 0;
+        int begin = from ? 0 : 1;
+        for (int first = 0; first < 26; first++) {
+            if ((near & 1 << first) == 0 || !from
+                    && distance2(px[0], py[0], kx[first], ky[first]) > radius * radius) {
+                continue;
+            }
+            List<Template> templates = byFirst.get(first);
+            for (int t = 0; t < templates.size(); t++) {
+                Template template = templates.get(t);
+                if ((template.letters & ~near) != 0) continue;
+                byte[] keys = template.keys;
+                int end = to ? keys.length : keys.length - 1;
+                if (end - begin < 2) continue;
+                int last = keys[end - 1];
+                if (!to && distance2(px[n - 1], py[n - 1], kx[last], ky[last])
+                        > radius * radius) {
+                    continue;
+                }
+                int point = 0;
+                for (int i = 1; i < keys.length - 1 && point < n; i++) {
+                    point = next[keys[i] * (n + 1) + point];
+                }
+                if (point >= n) continue;
+                float ideal = 0;
+                for (int i = begin + 1; i < end; i++) ideal += apart[keys[i - 1] * 28 + keys[i]];
+                if (Math.abs(ideal - length) > slack + slackPerKey * Math.max(ideal, length)) {
+                    continue;
+                }
+                float bound = language(template, context);
+                for (int i = begin; i < end; i++) bound += least[keys[i]];
+                if (found == order.length) order = Arrays.copyOf(order, found * 2);
+                // A gain can make it negative.
+                order[found++] = (long) ((bound + 100) * 1000) << 32 | (long) first << 24 | t;
+            }
+        }
+        Arrays.sort(order, 0, found);
 
         float[] best = new float[words.length];
         float[] bestSpatial = new float[words.length];
         Arrays.fill(best, Float.MAX_VALUE);
         float leader = Float.MAX_VALUE;
         float[] row = new float[longest];
-        for (int first = 0; first < 26; first++) {
-            if (distance2(px[0], py[0], kx[first], ky[first]) > radius * radius) continue;
-            for (Template template : byFirst.get(first)) {
-                int last = template.keys[template.keys.length - 1];
-                if (distance2(px[n - 1], py[n - 1], kx[last], ky[last])
-                        > radius * radius) {
-                    continue;
-                }
-                float ideal = 0;
-                for (int i = 1; i < template.keys.length; i++) {
-                    int a = template.keys[i - 1];
-                    int b = template.keys[i];
-                    ideal += (float) Math.hypot(kx[a] - kx[b], ky[a] - ky[b]);
-                }
-                if (Math.abs(ideal - length) > slack + slackPerKey * Math.max(ideal, length)) {
-                    continue;
-                }
-                float language = priors[template.word];
-                int found = follow == null ? -1 : Arrays.binarySearch(follow, template.word);
-                if (found >= 0) language -= gains[context][found] / 5f;
-                language = LANGUAGE_WEIGHT * language + template.penalty;
-                if (template.word >= vietnamese) language += PENALTY_ENGLISH;
-                float cap = Math.min(best[template.word], leader + 9f);
-                if (language >= cap) continue;
-                float spatial = align(
-                        px, py, n, spacing, template.keys, kx, ky, cap - language, row);
-                float cost = language + spatial;
-                if (cost < best[template.word]) {
-                    best[template.word] = cost;
-                    bestSpatial[template.word] = spatial;
-                    if (cost < leader) leader = cost;
-                }
+        for (int i = 0; i < found; i++) {
+            if ((order[i] >> 32) / 1000f - 100 >= leader + 9f) break;
+            Template template = byFirst.get((int) (order[i] >> 24) & 0xFF)
+                    .get((int) order[i] & 0xFFFFFF);
+            float language = language(template, context);
+            float cap = Math.min(best[template.word], leader + 9f);
+            if (language >= cap) continue;
+            int end = to ? template.keys.length : template.keys.length - 1;
+            float spatial = align(px, py, n, spacing, template.keys, begin, end, kx, ky,
+                    cap - language, row);
+            float cost = language + spatial;
+            if (cost < best[template.word]) {
+                best[template.word] = cost;
+                bestSpatial[template.word] = spatial;
+                if (cost < leader) leader = cost;
             }
         }
         List<Candidate> result = new ArrayList<>();
         for (int i = 0; i < best.length; i++) {
             if (best[i] <= leader + 9f && best[i] < Float.MAX_VALUE) {
-                result.add(new Candidate(words[i], best[i], bestSpatial[i]));
+                result.add(new Candidate(words[i], i, best[i], bestSpatial[i]));
             }
         }
         Collections.sort(result);
         return result.size() > limit ? new ArrayList<>(result.subList(0, limit)) : result;
+    }
+
+    private float language(Template template, int context) {
+        return LANGUAGE_WEIGHT * priors[template.word] - gain(context, template.word)
+                + template.penalty + (template.word >= vietnamese ? PENALTY_ENGLISH : 0);
     }
 
     /**
@@ -352,24 +481,24 @@ final class TelexDecoder {
      * segment it is on, and moving to the next segment pays the distance to the key in between.
      */
     private static float align(float[] px, float[] py, int n, float spacing, byte[] keys,
-            float[] kx, float[] ky, float cap, float[] row) {
-        int segments = keys.length - 1;
+            int begin, int end, float[] kx, float[] ky, float cap, float[] row) {
+        int segments = end - begin - 1;
         Arrays.fill(row, 0, segments, Float.MAX_VALUE);
-        row[0] = END_WEIGHT * distance2(px[0], py[0], kx[keys[0]], ky[keys[0]]);
+        row[0] = END_WEIGHT * distance2(px[0], py[0], kx[keys[begin]], ky[keys[begin]]);
         float unit = PATH_WEIGHT * spacing;
         for (int i = 0; i < n; i++) {
             float min = Float.MAX_VALUE;
             for (int s = segments - 1; s >= 0; s--) {
                 float cost = row[s];
                 if (s > 0 && row[s - 1] < Float.MAX_VALUE) {
-                    int key = keys[s];
+                    int key = keys[begin + s];
                     float enter = row[s - 1]
                             + KEY_WEIGHT * distance2(px[i], py[i], kx[key], ky[key]);
                     if (enter < cost) cost = enter;
                 }
                 if (cost < Float.MAX_VALUE) {
-                    int a = keys[s];
-                    int b = keys[s + 1];
+                    int a = keys[begin + s];
+                    int b = keys[begin + s + 1];
                     cost += unit * segment2(px[i], py[i], kx[a], ky[a], kx[b], ky[b]);
                     if (cost < min) min = cost;
                 }
@@ -377,7 +506,7 @@ final class TelexDecoder {
             }
             if (min > cap) return min;
         }
-        int last = keys[keys.length - 1];
+        int last = keys[end - 1];
         return row[segments - 1] >= Float.MAX_VALUE ? Float.MAX_VALUE
                 : row[segments - 1]
                         + END_WEIGHT * distance2(px[n - 1], py[n - 1], kx[last], ky[last]);

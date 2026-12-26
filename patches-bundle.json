@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-26T05:09:55",
-  "description": "\n### Tính năng mới\n\n* **Tự chọn giữ phím phẩy để làm gì**: đổi ngôn ngữ, mở sticker của bạn, hoặc mở emoji như Gboard gốc. Chọn xong là phím đổi ngay.\n* **Tự chọn giữ phím cách để làm gì**: di con trỏ, đổi ngôn ngữ, hoặc không làm gì.\n\nCả hai nằm trong cài đặt Gboard Việt+, mục **Gõ phím**.\n\n### Sửa lỗi\n\n* Đã chọn di con trỏ thì giữ phím cách không còn bật bảng ngôn ngữ, kể cả khi Gboard trên máy chưa mở chế độ di con trỏ.\n\n",
-  "download_url": "https://github.com/Blaise0707/Banphimmode/releases/download/v5.4.0/gboard-viet-5.4.0.mpp",
+  "created_at": "2026-12-26T10:57:12",
+  "description": "\n### Tính năng mới\n\n* **Vuốt liền cả câu**: đang vuốt thì lướt xuống phím cách rồi lên lại là sang từ mới, không cần nhấc tay. Câu đang vuốt hiện ở hàng gợi ý, bấm xoá là mất từng từ một.\n* **Gõ chữ ra sticker**: gõ chữ rồi mở khung sticker, chữ đó thành sticker bốn màu. Chạm để gửi, giữ để lưu vào bộ. Trong Quản lý sticker còn chèn được chữ lên sticker có sẵn.\n* **Gắn từ cho sticker**: gõ trúng từ đã gắn thì sticker hiện ở hàng gợi ý.\n* **Chia sẻ gói sticker** thành một file. Người nhận mở file bằng Gboard Việt+ là có đủ.\n* **Sao lưu ra một file**: sticker, viền, từ gắn, gõ tắt, từ đã học, mục đã ghim trong bảng nhớ tạm và cài đặt.\n* **Tính nhẩm**: gõ `125*3` hiện đáp án ở hàng gợi ý. Hiểu số tiền kiểu `250.000`, không nhầm ngày tháng với số điện thoại.\n* **Rung phím theo độ mạnh** thay vì rung dài hay ngắn.\n\n### Tối ưu\n\n* Giải mã vuốt nhanh hơn khoảng 2 lần rưỡi, và sẵn sàng ngay từ cú vuốt đầu.\n* Màn Quản lý sticker có thanh nút ở dưới, ghi rõ từng nút làm gì.\n* Đang gõ liền tay thì không đọc ô chữ nữa, chỉ đọc khi tay dừng.\n\n",
+  "download_url": "https://github.com/Blaise0707/Banphimmode/releases/download/v5.5.0/gboard-viet-5.5.0.mpp",
   "signature_download_url": "",
-  "version": "5.4.0"
+  "version": "5.5.0"
 }

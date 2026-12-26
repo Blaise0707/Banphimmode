@@ -16,8 +16,9 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * Offers the result of a sum, or the stickers of a word, in place of the third suggestion. The
- * text is only read once the typing pauses, since that means waiting for the app.
+ * Offers the result of a sum, the stickers of a word, or how a phrase of the user goes on, in place
+ * of the last suggestions. The text is only read once the typing pauses, since that means waiting
+ * for the app. {@link TypingMemory} learns from the same reading.
  */
 final class TypingHints {
     private static final long PAUSE_MS = 160;
@@ -37,27 +38,34 @@ final class TypingHints {
     /** Taken or timed out, so not to be offered again until the text changes. */
     private static String over;
 
+    /** Where the cursor was. */
+    private static int lastStart;
+
     private static int sums;
     private static int stickers;
+    private static int phrases;
     private static int taken;
 
     private TypingHints() {
     }
 
     static String status(Context context) {
-        return "sums " + sums + ", stickers " + stickers + ", taken " + taken + ", words "
-                + StickerWords.count(context);
+        return "sums " + sums + ", stickers " + stickers + ", phrases " + phrases + ", taken "
+                + taken + ", words " + StickerWords.count(context);
     }
 
     static void onSelectionUpdated(InputMethodService service, int newStart, int newEnd) {
         KeyboardHost.MAIN.removeCallbacks(CHECK);
+        int before = lastStart;
+        lastStart = newStart;
         if (newStart != newEnd) {
             hide();
             return;
         }
+        if (newStart == 0) TypingMemory.cleared(before);
         // Digits and signs are no letters, so without stickers to offer most typing ends here.
         boolean sum = TelexSwipe.mayHaveEndedWord() && ExtrasSettings.calculator(service);
-        if (!sum && !offersStickers(service)) {
+        if (!sum && !offersStickers(service) && !TypingMemory.isActive()) {
             hide();
             return;
         }
@@ -75,12 +83,15 @@ final class TypingHints {
         InputConnection connection = service == null ? null : service.getCurrentInputConnection();
         if (keys == null || connection == null || !KeyboardHost.isPlainText(info)
                 || !KeyboardHost.isKeyArea(keys) || !KeyboardHost.isLetters(keys)
-                || StickerPanel.isOpen() || KeyboardHost.hasPopup()) {
+                || StickerPanel.isOpen() || KeyboardHost.hasChips()) {
             hide();
             return;
         }
-        CharSequence before = connection.getTextBeforeCursor(LOOK_BACK, 0);
-        String text = before == null ? "" : before.toString();
+        CharSequence before = connection.getTextBeforeCursor(
+                TypingMemory.isActive() ? TypingMemory.WINDOW : LOOK_BACK, 0);
+        String all = before == null ? "" : before.toString();
+        if (before != null) TypingMemory.seen(all);
+        String text = all.substring(Math.max(0, all.length() - LOOK_BACK));
         if (text.equals(over) || text.equals(shown)) return;
         over = null;
         CalcSuggestion.Candidate sum = ExtrasSettings.calculator(service)
@@ -92,12 +103,73 @@ final class TypingHints {
         }
         String word = !offersStickers(service) || !StickerStore.acceptsImages(info.contentMimeTypes)
                 ? null : StickerWords.find(service, text);
-        if (word == null) {
-            hide();
+        if (word != null) {
+            stickers++;
+            showStickers(service, keys, text, word);
             return;
         }
-        stickers++;
-        showStickers(service, keys, text, word);
+        boolean complete = TelexSwipe.endsWithWord(text);
+        PhraseMemory.Guess guess = !TypingMemory.isActive() ? null
+                : TypingMemory.guess(all, complete);
+        if (guess == null || !showPhrase(service, keys, text, complete, guess)) hide();
+    }
+
+    /** False if it does not fit in. */
+    private static boolean showPhrase(InputMethodService service, View keys, String text,
+            boolean complete, PhraseMemory.Guess guess) {
+        KeyboardHost.Frame frame = KeyboardHost.frame();
+        if (frame == null) return false;
+        KeyboardTheme theme = KeyboardTheme.current(keys.getContext());
+        TextView view = new TextView(keys.getContext());
+        view.setTextSize(15);
+        view.setSingleLine(true);
+        view.setGravity(Gravity.CENTER);
+        view.setTextColor(theme.text);
+        // In the middle of a word, Gboard's best suggestion is right beside this one.
+        int most = third(frame, keys) * (guess.replaces > 0 ? 1 : 2);
+        int edge = KeyboardHost.dp(keys, 16);
+        List<String> words = guess.words;
+        while (words.size() > 2 && width(view, words) > most - edge) {
+            words = words.subList(0, words.size() - 1);
+        }
+        if (width(view, words) > most - edge) view.setTextSize(13);
+        int width = width(view, words) + edge;
+        if (width > most) return false;
+        String phrase = String.join(" ", words);
+        view.setText(phrase);
+        view.setContentDescription("Viết tiếp: " + phrase);
+        LinearLayout row = open(keys, text, Math.max(third(frame, keys), width));
+        if (row == null) return false;
+        phrases++;
+        String last = words.get(words.size() - 1);
+        view.setOnClickListener(v -> {
+            done(text);
+            if (!endsWith(service, text)) return;
+            InputConnection connection = service.getCurrentInputConnection();
+            boolean spaced = KeyboardHost.has(service, ExtrasSettings.FEATURE_SWIPE);
+            connection.beginBatchEdit();
+            try {
+                connection.finishComposingText();
+                if (guess.replaces > 0) connection.deleteSurroundingText(guess.replaces, 0);
+                connection.commitText((complete ? " " : "") + phrase + (spaced ? "" : " "), 1);
+            } finally {
+                connection.endBatchEdit();
+            }
+            // The next letter or swipe brings the space with it, and a comma needs none.
+            if (spaced) TelexSwipe.wrote(last);
+        });
+        view.setOnLongClickListener(v -> {
+            done(text);
+            TypingMemory.forget(guess);
+            KeyboardHost.toast(service, "Đã quên cụm này");
+            return true;
+        });
+        chip(row, view, keys, theme, 1);
+        return true;
+    }
+
+    private static int width(TextView view, List<String> words) {
+        return (int) Math.ceil(view.getPaint().measureText(String.join(" ", words)));
     }
 
     private static void showSum(
@@ -122,7 +194,7 @@ final class TypingHints {
                 connection.endBatchEdit();
             }
         });
-        LinearLayout row = open(keys, text, 1);
+        LinearLayout row = open(keys, text, 0);
         if (row != null) chip(row, result, keys, theme, 1);
     }
 
@@ -131,7 +203,8 @@ final class TypingHints {
         List<String> ids = StickerWords.stickers(service, word);
         ids = ids.subList(0, Math.min(ids.size(), MOST_STICKERS));
         KeyboardTheme theme = KeyboardTheme.current(keys.getContext());
-        LinearLayout row = ids.isEmpty() ? null : open(keys, text, ids.size());
+        LinearLayout row = ids.isEmpty() ? null
+                : open(keys, text, ids.size() * KeyboardHost.dp(keys, 48));
         if (row == null) return;
         for (String id : ids) {
             ImageView picture = new ImageView(keys.getContext());
@@ -167,15 +240,18 @@ final class TypingHints {
         return now != null && text.contentEquals(now);
     }
 
-    /** Where the third suggestion is. */
-    private static LinearLayout open(View keys, String text, int count) {
+    private static int third(KeyboardHost.Frame frame, View keys) {
+        return (frame.width - 2 * KeyboardHost.dp(keys, END_DP)) / 3;
+    }
+
+    /** Where the third suggestion is, and wider if need be. */
+    private static LinearLayout open(View keys, String text, int wanted) {
         hide();
         KeyboardHost.Frame frame = KeyboardHost.frame();
         if (frame == null) return null;
         int height = frame.keysTop - frame.top;
         int end = KeyboardHost.dp(keys, END_DP);
-        int third = (frame.width - 2 * end) / 3;
-        int width = Math.min(frame.width - 2 * end, Math.max(third, count * height));
+        int width = Math.min(frame.width - 2 * end, Math.max(third(frame, keys), wanted));
         LinearLayout row = new LinearLayout(keys.getContext());
         row.setGravity(Gravity.CENTER);
         row.setBackgroundColor(KeyboardTheme.current(keys.getContext()).background);

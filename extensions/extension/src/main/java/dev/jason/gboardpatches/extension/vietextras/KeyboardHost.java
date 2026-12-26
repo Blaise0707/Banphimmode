@@ -11,7 +11,6 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.text.InputType;
-import android.text.TextUtils;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
@@ -92,8 +91,6 @@ final class KeyboardHost {
     private static EditorInfo shownFor;
     private static boolean updateQueued;
     private static PopupWindow chips;
-    /** Shows the words of a swipe that is still going on. */
-    private static PopupWindow phrase;
     private static final Runnable HIDE_CHIPS = KeyboardHost::hideChips;
 
     /** Where the keyboard is in its window: toolbar from top to keysTop, keys down to bottom. */
@@ -530,7 +527,8 @@ final class KeyboardHost {
                     MAIN.removeCallbacks(SAMPLE);
                     MAIN.postDelayed(SAMPLE, SAMPLE_MS);
                 }
-                EmojiBar.onFrame();
+                EmojiBar.onFrame(view != null && !typing
+                        && has(view.getContext(), ExtrasSettings.FEATURE_STICKERS) ? view : null);
                 if (view != null) StickerPanel.follow(view);
                 boolean stale = anchor != view || view != null && shownFor != editorInfo(view);
                 if (stale && !updateQueued) {
@@ -665,6 +663,12 @@ final class KeyboardHost {
     /** The keyboard comes up for a field, rather than the app restarting the same one. */
     static void inputStarted(InputMethodService service, boolean restarting) {
         watch(service);
+        attempt("memory", () -> {
+            if (Looper.myLooper() == Looper.getMainLooper() && has(service,
+                    ExtrasSettings.FEATURE_SHORTCUTS)) {
+                TypingMemory.started(service, restarting);
+            }
+        });
         if (restarting || Looper.myLooper() != Looper.getMainLooper()
                 || sameField(shownFor, service.getCurrentInputEditorInfo())) {
             return;
@@ -676,6 +680,7 @@ final class KeyboardHost {
     /** Gboard's window is gone: no panel, and no sensor that drains the battery. */
     static void windowHidden() {
         hidden();
+        TypingMemory.stop();
         MAIN.removeCallbacks(SAMPLE);
         TelexSwipe.forget();
     }
@@ -685,7 +690,6 @@ final class KeyboardHost {
         StickerPanel.onKeyboardHidden();
         ShakeToUndo.onKeyboardHidden();
         hideChips();
-        hidePhrase();
         TypingHints.stop();
         shownFor = null;
         anchorRef = new WeakReference<>(null);
@@ -785,7 +789,6 @@ final class KeyboardHost {
     static void showChips(View anchor, List<String> labels, List<String> icons, long durationMs,
             IntConsumer onPick) {
         hideChips();
-        hidePhrase();
         TypingHints.hide();
         Frame frame = frame();
         if (frame == null) return;
@@ -837,41 +840,8 @@ final class KeyboardHost {
         MAIN.postDelayed(HIDE_CHIPS, durationMs);
     }
 
-    /** The words of the swipe so far, in place of the suggestions. */
-    static void showPhrase(View anchor, String text) {
-        if (phrase != null) {
-            ((TextView) phrase.getContentView()).setText(text);
-            return;
-        }
-        hideChips();
-        TypingHints.hide();
-        Frame frame = frame();
-        if (frame == null) return;
-        KeyboardTheme theme = KeyboardTheme.current(anchor.getContext());
-        TextView view = new TextView(anchor.getContext());
-        view.setText(text);
-        view.setTextSize(18);
-        view.setTextColor(theme.text);
-        view.setSingleLine(true);
-        // What was written last is what matters.
-        view.setEllipsize(TextUtils.TruncateAt.START);
-        view.setGravity(Gravity.CENTER);
-        view.setBackgroundColor(theme.background);
-        view.setPadding(dp(anchor, 16), 0, dp(anchor, 16), 0);
-        PopupWindow popup = popup(view, frame.width, frame.keysTop - frame.top);
-        popup.setTouchable(false);
-        popup.showAtLocation(anchor, Gravity.TOP | Gravity.LEFT, frame.x, frame.top);
-        phrase = popup;
-    }
-
-    /** Something already stands in place of the suggestions. */
-    static boolean hasPopup() {
-        return chips != null || phrase != null;
-    }
-
-    static void hidePhrase() {
-        dismiss(phrase);
-        phrase = null;
+    static boolean hasChips() {
+        return chips != null;
     }
 
     static void hideChips() {

@@ -22,16 +22,13 @@ import java.util.Set;
 final class TelexDecoder {
     static final class Candidate implements Comparable<Candidate> {
         final String word;
-        /** Its place in the word list. */
-        final int id;
         /** Negative log likelihood; lower is better. */
         final float cost;
         /** Part of the cost that comes from the finger missing the keys. */
         final float spatial;
 
-        Candidate(String word, int id, float cost, float spatial) {
+        Candidate(String word, float cost, float spatial) {
             this.word = word;
-            this.id = id;
             this.cost = cost;
             this.spatial = spatial;
         }
@@ -96,17 +93,22 @@ final class TelexDecoder {
     }
 
     private static final float PATH_WEIGHT = 3f;
-    static final float KEY_WEIGHT = 2.5f;
+    private static final float KEY_WEIGHT = 2.5f;
     private static final float END_WEIGHT = 6f;
     /** Against where the finger went. Measured with sentences from chats. */
     private static final float LANGUAGE_WEIGHT = 0.8f;
 
-    static final float ROW = 1.15f;
+    private static final float ROW = 1.15f;
     private static final float STEP = 0.2f;
     private static final int MAX_POINTS = 160;
     private static final float END_RADIUS = 1.6f;
-    /** Between two spaces every letter is an inner one, and there are far more words to look at. */
-    private static final float INNER_RADIUS = 1.1f;
+    /** Words that are in no list count once they were written so often. */
+    private static final int OWN_WORD_USES = 3;
+    private static final float OWN_WORD_COST = 9f;
+    /** The word list counts as much as so many words of the user. */
+    private static final float WORD_TRUST = 5000;
+    private static final float NEXT_TRUST = 30;
+    private static final float MOST_LIKED = 4f;
     private static final float PENALTY_INNER_TONE = 0.3f;
     private static final float PENALTY_END_MARKS = 0.7f;
     /** People who mean a doubled letter usually linger on it; a clean swipe hints otherwise. */
@@ -116,28 +118,21 @@ final class TelexDecoder {
     private static final String TONES = "\u0300\u0301\u0309\u0303\u0323";
     private static final String TONE_KEYS = "fsrxj";
 
-    /** Stand for the places on the space bar where the finger came from and went to. */
-    private static final int FROM_SPACE = 26;
-    private static final int TO_SPACE = 27;
     /** For {@link #context}: nothing is known about the word before. */
-    static final int NO_CONTEXT = -1;
+    private static final int NO_CONTEXT = -1;
 
     private static final class Template {
-        /** The letters, between {@link #FROM_SPACE} and {@link #TO_SPACE}. */
         final byte[] keys;
         final int word;
         final float penalty;
         /** A bit for each letter in it. */
         final int letters;
 
-        Template(byte[] letters, int word, float penalty) {
-            keys = new byte[letters.length + 2];
-            keys[0] = FROM_SPACE;
-            keys[letters.length + 1] = TO_SPACE;
-            System.arraycopy(letters, 0, keys, 1, letters.length);
+        Template(byte[] keys, int word, float penalty) {
+            this.keys = keys;
             int bits = 0;
-            for (byte letter : letters) bits |= 1 << letter;
-            this.letters = bits;
+            for (byte letter : keys) bits |= 1 << letter;
+            letters = bits;
             this.word = word;
             this.penalty = penalty;
         }
@@ -150,6 +145,8 @@ final class TelexDecoder {
     /** For each word those that often come after it, sorted, and how much that is worth. */
     private final int[][] followers;
     private final byte[][] gains;
+    /** Turns the costs in {@link #priors} into shares of all words. */
+    private final float everything;
     /** Vietnamese syllables without their tones, and everything they can begin with. */
     private final Set<String> syllables = new HashSet<>();
     private final Set<String> starts = new HashSet<>();
@@ -163,6 +160,9 @@ final class TelexDecoder {
         this.vietnamese = vietnamese;
         this.followers = followers;
         this.gains = gains;
+        double sum = 0;
+        for (int i = 0; i < vietnamese; i++) sum += Math.exp(-priors[i]);
+        everything = (float) Math.log(sum);
         for (int i = 0; i < 26; i++) byFirst.add(new ArrayList<>());
         for (int i = 0; i < words.length; i++) {
             index.put(words[i], i);
@@ -176,9 +176,9 @@ final class TelexDecoder {
             }
             for (Map.Entry<String, Float> spelling : spellings(words[i]).entrySet()) {
                 byte[] keys = keys(spelling.getKey());
-                if (keys != null && keys.length > 0) {
+                if (keys != null && keys.length > 1) {
                     byFirst.get(keys[0]).add(new Template(keys, i, spelling.getValue()));
-                    longest = Math.max(longest, keys.length + 2);
+                    longest = Math.max(longest, keys.length);
                 }
             }
         }
@@ -207,25 +207,20 @@ final class TelexDecoder {
                 xs[i] = keys.x[from] + part * (keys.x[to] - keys.x[from]);
                 ys[i] = keys.y[from] + part * (keys.y[to] - keys.y[from]);
             }
-            decode(xs, ys, xs.length, keys, vietnamese, 6, round % 3 == 1, round % 3 != 0);
+            decode(xs, ys, xs.length, keys, null, 6);
         }
     }
 
     /** For {@link #gain}. {@code previous} is null at the start of a sentence. */
-    int context(String previous) {
+    private int context(String previous) {
         if (previous == null) return vietnamese;
         Integer id = index.get(previous);
-        return id == null ? NO_CONTEXT : context(id);
-    }
-
-    /** The same after a word from the list. */
-    int context(int word) {
-        return word < vietnamese ? word : NO_CONTEXT;
+        return id == null || id >= vietnamese ? NO_CONTEXT : id;
     }
 
     /** How much more likely this word is after that one. */
-    float gain(int context, int word) {
-        if (context == NO_CONTEXT) return 0;
+    private float gain(int context, int word) {
+        if (context == NO_CONTEXT || word >= words.length) return 0;
         int found = Arrays.binarySearch(followers[context], word);
         return found < 0 ? 0 : LANGUAGE_WEIGHT * gains[context][found] / 5f;
     }
@@ -330,29 +325,115 @@ final class TelexDecoder {
      */
     List<Candidate> decode(
             float[] xs, float[] ys, int count, Layout keys, String previous, int limit) {
-        return decode(xs, ys, count, keys, context(previous), limit, false, false);
+        return decode(xs, ys, count, keys, previous, null, limit);
     }
 
-    /** With {@code from} or {@code to}, the finger came from the space bar or went on to it. */
-    List<Candidate> decode(float[] xs, float[] ys, int count, Layout keys, int context, int limit,
-            boolean from, boolean to) {
+    /** {@code habits} has what this user writes, or is null. */
+    List<Candidate> decode(float[] xs, float[] ys, int count, Layout keys, String previous,
+            Habits habits, int limit) {
         Layout layout = keys.along(xs, ys, count);
-        List<Candidate> result = decode(
-                xs, ys, count, layout, context, limit, from, to, END_RADIUS, 1.6f, 0.35f);
-        return !result.isEmpty() || from || to ? result
-                : decode(xs, ys, count, layout, context, limit, false, false, 3f, 6f, 1f);
+        int context = context(previous);
+        float[] liked = habits == null ? null : habits.after(previous);
+        List<Candidate> result = decode(xs, ys, count, layout, context, habits, liked, limit,
+                END_RADIUS, 1.6f, 0.35f);
+        return !result.isEmpty() ? result
+                : decode(xs, ys, count, layout, context, habits, liked, limit, 3f, 6f, 1f);
+    }
+
+    /**
+     * What one user writes more than others do: words, what follows them, and words that are in no
+     * dictionary. Made anew after every change, so a decoder on another thread is not disturbed.
+     */
+    final class Habits {
+        /** Words of the user's own, numbered after all others. */
+        private final String[] own;
+        private final List<List<Template>> byFirst = new ArrayList<>();
+        private final float[] liked;
+        private final PhraseMemory memory;
+
+        Habits(PhraseMemory memory) {
+            this.memory = memory;
+            Map<String, Integer> counts = memory.wordCounts(2);
+            List<String> found = new ArrayList<>();
+            for (int i = 0; i < 26; i++) byFirst.add(new ArrayList<>());
+            for (Map.Entry<String, Integer> entry : counts.entrySet()) {
+                String word = entry.getKey();
+                if (index.containsKey(word) || entry.getValue() < OWN_WORD_USES) continue;
+                boolean usable = false;
+                for (Map.Entry<String, Float> spelling : spellings(word).entrySet()) {
+                    byte[] keys = keys(spelling.getKey());
+                    if (keys == null || keys.length < 2 || keys.length > longest) continue;
+                    byFirst.get(keys[0]).add(
+                            new Template(keys, words.length + found.size(), spelling.getValue()));
+                    usable = true;
+                }
+                if (usable) found.add(word);
+            }
+            own = found.toArray(new String[0]);
+            liked = new float[words.length + own.length];
+            for (Map.Entry<String, Integer> entry : counts.entrySet()) {
+                int id = id(entry.getKey());
+                if (id >= 0) {
+                    liked[id] = liked(entry.getValue(), memory.wordTotal(), WORD_TRUST, usual(id));
+                }
+            }
+        }
+
+        private int id(String word) {
+            Integer id = index.get(word);
+            if (id != null) return id;
+            for (int i = 0; i < own.length; i++) if (own[i].equals(word)) return words.length + i;
+            return -1;
+        }
+
+        /** By how much each word is likelier than usual after this one. */
+        float[] after(String previous) {
+            Map<String, Integer> next = memory.nextCounts(previous);
+            if (next.isEmpty()) return liked;
+            int context = context(previous);
+            int total = 0;
+            for (int uses : next.values()) total += uses;
+            float[] result = liked.clone();
+            for (Map.Entry<String, Integer> entry : next.entrySet()) {
+                int id = entry.getValue() < 2 ? -1 : id(entry.getKey());
+                if (id < 0) continue;
+                float usual = usual(id) - (gain(context, id) + liked[id]) / LANGUAGE_WEIGHT;
+                result[id] += liked(entry.getValue(), total, NEXT_TRUST, usual);
+            }
+            return result;
+        }
+
+        int ownWords() {
+            return own.length;
+        }
+    }
+
+    /** The logarithm of how rare a word is, the way most people write. */
+    private float usual(int word) {
+        return word >= words.length ? OWN_WORD_COST + PENALTY_ENGLISH
+                : priors[word] + everything + (word >= vietnamese ? PENALTY_ENGLISH : 0);
+    }
+
+    /**
+     * What a word gains over one that was never used in the same time. If it was used just as often
+     * as expected, that is the second logarithm, and it can be {@link #MOST_LIKED} better than that.
+     */
+    private static float liked(int uses, int total, float trust, float usual) {
+        double expected = trust * Math.exp(-usual);
+        return LANGUAGE_WEIGHT * (float) Math.min(Math.log(1 + uses / expected),
+                MOST_LIKED + Math.log(1 + total / trust));
     }
 
     private List<Candidate> decode(float[] xs, float[] ys, int count, Layout layout,
-            int context, int limit, boolean from, boolean to,
+            int context, Habits habits, float[] liked, int limit,
             float radius, float slack, float slackPerKey) {
         if (count < 2 || layout.keyWidth <= 0 || layout.keyHeight <= 0) {
             return Collections.emptyList();
         }
         float sx = 1f / layout.keyWidth;
         float sy = ROW / layout.keyHeight;
-        float[] kx = new float[28];
-        float[] ky = new float[28];
+        float[] kx = new float[26];
+        float[] ky = new float[26];
         for (int i = 0; i < 26; i++) {
             kx[i] = layout.x[i] * sx;
             ky[i] = layout.y[i] * sy;
@@ -367,93 +448,88 @@ final class TelexDecoder {
         resample(xs, ys, count, sx, sy, length, px, py);
         float spacing = length / (n - 1);
 
-        kx[FROM_SPACE] = px[0];
-        ky[FROM_SPACE] = py[0];
-        kx[TO_SPACE] = px[n - 1];
-        ky[TO_SPACE] = py[n - 1];
         // Far from every point of the swipe, a letter is not in the word. And it cannot cost less
         // than at the point next to it. For each letter and point, "next" has the first point from
         // there on that is close to the letter, or n.
         int near = 0;
-        float reach = from || to ? Math.min(radius, INNER_RADIUS) : radius;
-        float[] least = new float[28];
+        float[] least = new float[26];
         short[] next = new short[26 * (n + 1)];
         for (int i = 0; i < 26; i++) {
             float distance = Float.MAX_VALUE;
             next[i * (n + 1) + n] = (short) n;
             for (int p = n - 1; p >= 0; p--) {
                 float here = distance2(px[p], py[p], kx[i], ky[i]);
-                next[i * (n + 1) + p] = here <= reach * reach
+                next[i * (n + 1) + p] = here <= radius * radius
                         ? (short) p : next[i * (n + 1) + p + 1];
                 distance = Math.min(distance, here);
             }
-            if (distance <= reach * reach) near |= 1 << i;
+            if (distance <= radius * radius) near |= 1 << i;
             least[i] = KEY_WEIGHT * distance;
         }
 
-        float[] apart = new float[28 * 28];
-        for (int a = 0; a < 28; a++) {
+        float[] apart = new float[26 * 26];
+        for (int a = 0; a < 26; a++) {
             for (int b = 0; b < a; b++) {
-                apart[a * 28 + b] = (float) Math.hypot(kx[a] - kx[b], ky[a] - ky[b]);
-                apart[b * 28 + a] = apart[a * 28 + b];
+                apart[a * 26 + b] = (float) Math.hypot(kx[a] - kx[b], ky[a] - ky[b]);
+                apart[b * 26 + a] = apart[a * 26 + b];
             }
         }
 
         // The likeliest first, so that most of the others need no closer look.
         long[] order = new long[256];
         int found = 0;
-        int begin = from ? 0 : 1;
+        int total = words.length + (habits == null ? 0 : habits.own.length);
         for (int first = 0; first < 26; first++) {
-            if ((near & 1 << first) == 0 || !from
-                    && distance2(px[0], py[0], kx[first], ky[first]) > radius * radius) {
+            if ((near & 1 << first) == 0
+                    || distance2(px[0], py[0], kx[first], ky[first]) > radius * radius) {
                 continue;
             }
-            List<Template> templates = byFirst.get(first);
-            for (int t = 0; t < templates.size(); t++) {
-                Template template = templates.get(t);
+            List<Template> known = byFirst.get(first);
+            List<Template> own = habits == null
+                    ? Collections.emptyList() : habits.byFirst.get(first);
+            for (int t = 0; t < known.size() + own.size(); t++) {
+                Template template = t < known.size() ? known.get(t) : own.get(t - known.size());
                 if ((template.letters & ~near) != 0) continue;
                 byte[] keys = template.keys;
-                int end = to ? keys.length : keys.length - 1;
-                if (end - begin < 2) continue;
-                int last = keys[end - 1];
-                if (!to && distance2(px[n - 1], py[n - 1], kx[last], ky[last])
-                        > radius * radius) {
+                int last = keys[keys.length - 1];
+                if (distance2(px[n - 1], py[n - 1], kx[last], ky[last]) > radius * radius) {
                     continue;
                 }
                 int point = 0;
-                for (int i = 1; i < keys.length - 1 && point < n; i++) {
+                for (int i = 0; i < keys.length && point < n; i++) {
                     point = next[keys[i] * (n + 1) + point];
                 }
                 if (point >= n) continue;
                 float ideal = 0;
-                for (int i = begin + 1; i < end; i++) ideal += apart[keys[i - 1] * 28 + keys[i]];
+                for (int i = 1; i < keys.length; i++) ideal += apart[keys[i - 1] * 26 + keys[i]];
                 if (Math.abs(ideal - length) > slack + slackPerKey * Math.max(ideal, length)) {
                     continue;
                 }
-                float bound = language(template, context);
-                for (int i = begin; i < end; i++) bound += least[keys[i]];
+                float bound = language(template, context, liked);
+                for (byte key : keys) bound += least[key];
                 if (found == order.length) order = Arrays.copyOf(order, found * 2);
-                // A gain can make it negative.
+                // What makes a word likelier can make this negative.
                 order[found++] = (long) ((bound + 100) * 1000) << 32 | (long) first << 24 | t;
             }
         }
         Arrays.sort(order, 0, found);
 
-        float[] best = new float[words.length];
-        float[] bestSpatial = new float[words.length];
+        float[] best = new float[total];
+        float[] bestSpatial = new float[total];
         Arrays.fill(best, Float.MAX_VALUE);
         float leader = Float.MAX_VALUE;
         float[] row = new float[longest];
         for (int i = 0; i < found; i++) {
             if ((order[i] >> 32) / 1000f - 100 >= leader + 9f) break;
-            Template template = byFirst.get((int) (order[i] >> 24) & 0xFF)
-                    .get((int) order[i] & 0xFFFFFF);
-            float language = language(template, context);
+            int first = (int) (order[i] >> 24) & 0xFF;
+            int t = (int) order[i] & 0xFFFFFF;
+            List<Template> known = byFirst.get(first);
+            Template template = t < known.size() ? known.get(t)
+                    : habits.byFirst.get(first).get(t - known.size());
+            float language = language(template, context, liked);
             float cap = Math.min(best[template.word], leader + 9f);
             if (language >= cap) continue;
-            int end = to ? template.keys.length : template.keys.length - 1;
-            float spatial = align(px, py, n, spacing, template.keys, begin, end, kx, ky,
-                    cap - language, row);
+            float spatial = align(px, py, n, spacing, template.keys, kx, ky, cap - language, row);
             float cost = language + spatial;
             if (cost < best[template.word]) {
                 best[template.word] = cost;
@@ -464,16 +540,20 @@ final class TelexDecoder {
         List<Candidate> result = new ArrayList<>();
         for (int i = 0; i < best.length; i++) {
             if (best[i] <= leader + 9f && best[i] < Float.MAX_VALUE) {
-                result.add(new Candidate(words[i], i, best[i], bestSpatial[i]));
+                result.add(new Candidate(i < words.length ? words[i]
+                        : habits.own[i - words.length], best[i], bestSpatial[i]));
             }
         }
         Collections.sort(result);
         return result.size() > limit ? new ArrayList<>(result.subList(0, limit)) : result;
     }
 
-    private float language(Template template, int context) {
-        return LANGUAGE_WEIGHT * priors[template.word] - gain(context, template.word)
-                + template.penalty + (template.word >= vietnamese ? PENALTY_ENGLISH : 0);
+    private float language(Template template, int context, float[] liked) {
+        int word = template.word;
+        float usual = word >= words.length
+                ? LANGUAGE_WEIGHT * OWN_WORD_COST + PENALTY_ENGLISH
+                : LANGUAGE_WEIGHT * priors[word] + (word >= vietnamese ? PENALTY_ENGLISH : 0);
+        return usual - gain(context, word) + template.penalty - (liked == null ? 0 : liked[word]);
     }
 
     /**
@@ -481,24 +561,24 @@ final class TelexDecoder {
      * segment it is on, and moving to the next segment pays the distance to the key in between.
      */
     private static float align(float[] px, float[] py, int n, float spacing, byte[] keys,
-            int begin, int end, float[] kx, float[] ky, float cap, float[] row) {
-        int segments = end - begin - 1;
+            float[] kx, float[] ky, float cap, float[] row) {
+        int segments = keys.length - 1;
         Arrays.fill(row, 0, segments, Float.MAX_VALUE);
-        row[0] = END_WEIGHT * distance2(px[0], py[0], kx[keys[begin]], ky[keys[begin]]);
+        row[0] = END_WEIGHT * distance2(px[0], py[0], kx[keys[0]], ky[keys[0]]);
         float unit = PATH_WEIGHT * spacing;
         for (int i = 0; i < n; i++) {
             float min = Float.MAX_VALUE;
             for (int s = segments - 1; s >= 0; s--) {
                 float cost = row[s];
                 if (s > 0 && row[s - 1] < Float.MAX_VALUE) {
-                    int key = keys[begin + s];
+                    int key = keys[s];
                     float enter = row[s - 1]
                             + KEY_WEIGHT * distance2(px[i], py[i], kx[key], ky[key]);
                     if (enter < cost) cost = enter;
                 }
                 if (cost < Float.MAX_VALUE) {
-                    int a = keys[begin + s];
-                    int b = keys[begin + s + 1];
+                    int a = keys[s];
+                    int b = keys[s + 1];
                     cost += unit * segment2(px[i], py[i], kx[a], ky[a], kx[b], ky[b]);
                     if (cost < min) min = cost;
                 }
@@ -506,7 +586,7 @@ final class TelexDecoder {
             }
             if (min > cap) return min;
         }
-        int last = keys[end - 1];
+        int last = keys[keys.length - 1];
         return row[segments - 1] >= Float.MAX_VALUE ? Float.MAX_VALUE
                 : row[segments - 1]
                         + END_WEIGHT * distance2(px[n - 1], py[n - 1], kx[last], ky[last]);

@@ -27,7 +27,6 @@ final class ExtrasSettings {
     static final String KEY_SWIPE_MODE = "swipe_mode";
     static final String KEY_EMOJI_BAR = "emoji_bar";
     static final String KEY_SWIPE_CHOICES = "swipe_choices";
-    static final String KEY_SWIPE_PHRASES = "swipe_phrases";
     static final String KEY_EQUAL_PANELS = "equal_panels";
     static final String KEY_SHAKE = "shake_to_undo";
     static final String KEY_SHORTCUTS = "text_shortcuts";
@@ -37,6 +36,7 @@ final class ExtrasSettings {
     static final String KEY_SPACE_LANGUAGES = "space_languages";
     static final String KEY_CALCULATOR = "calculator";
     static final String KEY_STICKER_HINTS = "sticker_hints";
+    static final String KEY_MEMORY = "typing_memory";
     /** Of 5.3.0, where the comma key could only have languages or stay as it is. */
     private static final String KEY_LANGUAGE_KEY = "language_key";
     private static final String KEY_PICK = "pick:";
@@ -50,9 +50,9 @@ final class ExtrasSettings {
     /** Something the user chose or taught, and nothing that was measured on this phone. */
     static boolean isChoice(String key) {
         return key.startsWith(KEY_PICK) || Arrays.asList(KEY_SWIPE_MODE, KEY_EMOJI_BAR,
-                KEY_SWIPE_CHOICES, KEY_SWIPE_PHRASES, KEY_EQUAL_PANELS, KEY_SHAKE, KEY_HORN,
+                KEY_SWIPE_CHOICES, KEY_EQUAL_PANELS, KEY_SHAKE, KEY_HORN,
                 KEY_TAILS, KEY_COMMA, KEY_SPACE_LANGUAGES, KEY_LANGUAGE_KEY, KEY_CALCULATOR,
-                KEY_STICKER_HINTS).contains(key);
+                KEY_STICKER_HINTS, KEY_MEMORY).contains(key);
     }
 
     static SharedPreferences prefs(Context context) {
@@ -65,11 +65,6 @@ final class ExtrasSettings {
 
     static boolean swipeChoices(Context context) {
         return prefs(context).getBoolean(KEY_SWIPE_CHOICES, false);
-    }
-
-    /** Going over the space bar begins another word of the same swipe. */
-    static boolean swipePhrases(Context context) {
-        return prefs(context).getBoolean(KEY_SWIPE_PHRASES, true);
     }
 
     static boolean equalPanels(Context context) {
@@ -110,6 +105,11 @@ final class ExtrasSettings {
     /** A word that was given to a sticker offers it. */
     static boolean stickerHints(Context context) {
         return prefs(context).getBoolean(KEY_STICKER_HINTS, true);
+    }
+
+    /** Learns the user's words and phrases, for swipes and to offer them. */
+    static boolean memory(Context context) {
+        return prefs(context).getBoolean(KEY_MEMORY, true);
     }
 
     static boolean shakeToUndo(Context context) {

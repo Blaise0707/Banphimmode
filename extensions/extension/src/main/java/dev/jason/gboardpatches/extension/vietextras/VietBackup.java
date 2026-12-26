@@ -45,6 +45,7 @@ final class VietBackup {
     private static final int VERSION = 1;
     private static final String INDEX = "viet.json";
     private static final String GBOARD = "gboard.zip";
+    private static final String MEMORY = "memory.txt";
     private static final String PICTURES = "stickers/";
     private static final String SHARED = "viet_extras_shared";
     private static final String SHORTCUTS = ExtrasSettings.KEY_SHORTCUTS;
@@ -91,6 +92,7 @@ final class VietBackup {
             index.put(SHORTCUTS, prefs.getString(SHORTCUTS, ""));
             index.put("settings", toJson(prefs, true));
             index.put("patches", toJson(GboardPatchesSettings.preferences(context), false));
+            write(zip, MEMORY, TypingMemory.export(context).getBytes(StandardCharsets.UTF_8));
             boolean complete = true;
             try {
                 ByteArrayOutputStream data = new ByteArrayOutputStream();
@@ -237,6 +239,11 @@ final class VietBackup {
                 prefs.edit().putString(SHORTCUTS, merge(prefs.getString(SHORTCUTS, ""),
                         index.optString(SHORTCUTS))).commit();
                 result.settings = true;
+                ZipEntry memory = zip.getEntry(MEMORY);
+                if (memory != null) {
+                    TypingMemory.restore(context, new String(
+                            read(zip, memory, LARGEST_INDEX), StandardCharsets.UTF_8));
+                }
                 ZipEntry gboard = zip.getEntry(GBOARD);
                 if (gboard != null) result.gboard = restoreGboard(context, zip, gboard);
             }

@@ -59,7 +59,10 @@ public final class GboardVietExtrasSettingsActivity extends Activity {
 
         addTyping();
         if (KeyboardHost.has(this, ExtrasSettings.FEATURE_SWIPE)) addSwipe();
-        if (KeyboardHost.has(this, ExtrasSettings.FEATURE_SHORTCUTS)) addShortcuts();
+        if (KeyboardHost.has(this, ExtrasSettings.FEATURE_SHORTCUTS)) {
+            addMemory();
+            addShortcuts();
+        }
         if (KeyboardHost.has(this, ExtrasSettings.FEATURE_STICKERS)) addStickers();
         if (KeyboardHost.has(this, ExtrasSettings.FEATURE_SHAKE)) {
             heading("Lắc để hoàn tác");
@@ -175,13 +178,25 @@ public final class GboardVietExtrasSettingsActivity extends Activity {
         String[] names = {"Tự động, chỉ khi gõ tiếng Việt", "Luôn bật", "Tắt"};
         choices(names, Arrays.asList(0, 1, 2), ExtrasSettings.swipeMode(this), mode ->
                 prefs.edit().putInt(ExtrasSettings.KEY_SWIPE_MODE, mode).apply());
-        toggle("Vuốt liền câu: lướt xuống phím cách để sang từ mới",
-                ExtrasSettings.KEY_SWIPE_PHRASES, true);
         toggle("Hiện các từ gần đúng sau khi vuốt", ExtrasSettings.KEY_SWIPE_CHOICES, false);
-        button("Quên các từ đã học từ lần sửa", v -> {
-            ExtrasSettings.forgetPicks(this);
-            KeyboardHost.toast(this, "Đã xoá");
-        });
+    }
+
+    private void addMemory() {
+        heading("Ghi nhớ cách bạn viết");
+        note("Từ nào, cụm nào bạn viết từ 3 lần thì được nhớ: vuốt dễ trúng hơn, và cụm hay dùng "
+                + "hiện ở hàng gợi ý để chạm một cái là viết tiếp. Nhấn giữ gợi ý để bỏ cụm đó.");
+        toggle("Học từ và cụm từ hay dùng", ExtrasSettings.KEY_MEMORY, true);
+        note("Chỉ lưu trong máy. Không học ở ô mật khẩu, email, địa chỉ web và khi app yêu cầu "
+                + "ẩn danh. Số không bao giờ được lưu.");
+        button("Quên hết những gì đã học", v -> BackupScreens.dialog(this)
+                .setMessage("Quên hết từ, cụm từ và những lần sửa từ vuốt?")
+                .setNegativeButton("Thôi", null)
+                .setPositiveButton("Quên hết", (dialog, which) -> {
+                    ExtrasSettings.forgetPicks(this);
+                    TypingMemory.forgetAll(this);
+                    KeyboardHost.toast(this, "Đã quên hết");
+                })
+                .show());
     }
 
     private void addShortcuts() {

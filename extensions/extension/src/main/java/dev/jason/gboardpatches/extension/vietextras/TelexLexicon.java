@@ -24,6 +24,7 @@ final class TelexLexicon {
     static void tryLoad() {
         try {
             TelexDecoder loaded = load();
+            KeyboardHost.MAIN.post(TypingMemory::decoderReady);
             // The first swipe should not have to wait until the phone has compiled the decoder.
             Thread.currentThread().setPriority(Thread.MIN_PRIORITY);
             loaded.warmUp();

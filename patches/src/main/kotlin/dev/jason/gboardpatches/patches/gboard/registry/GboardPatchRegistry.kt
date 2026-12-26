@@ -165,8 +165,8 @@ val gboardClipboardContentLimitPatch = gboardPublicResourcePatch(
 val gboardVietnameseTelexSwipePublicPatch = gboardPublicResourcePatch(
     featureId = "vietnamese_telex_swipe",
     name = "Vietnamese Telex Swipe",
-    description = "Vuốt Telex (nhuw ra như), vuốt liền cả câu qua phím cách, tự sửa ưo thành ươ.\n" +
-        "Swipe Telex spellings, several words at once over the space bar, complete ươ.",
+    description = "Vuốt Telex (nhuw ra như), quen dần với từ bạn hay viết, tự sửa ưo thành ươ.\n" +
+        "Swipe Telex spellings, prefer the words you use, complete ươ.",
     default = true,
 ) {
     compatibleWith(COMPATIBILITY_GBOARD)
@@ -225,8 +225,8 @@ val gboardImageStickersPatch = gboardPublicResourcePatch(
 val gboardTextShortcutsPublicPatch = gboardPublicResourcePatch(
     featureId = "text_shortcuts",
     name = "Text Shortcuts",
-    description = "Gõ tắt, tính nhẩm 125*3 và gợi ý sticker theo từ khi đang gõ.\n" +
-        "Text shortcuts, sums, and stickers for the words you type.",
+    description = "Gõ tắt, tính nhẩm 125*3, gợi ý cụm từ hay dùng và sticker theo từ.\n" +
+        "Text shortcuts, sums, phrases you use often, and stickers for words.",
     default = true,
 ) {
     compatibleWith(COMPATIBILITY_GBOARD)

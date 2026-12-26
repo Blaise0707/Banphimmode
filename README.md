@@ -16,7 +16,7 @@
 - **Gắn từ cho sticker.** Gắn `haha` cho một con, gõ haha là nó hiện ở hàng gợi ý.
 - **Chia sẻ cả gói sticker** thành một file, người nhận mở file là có đủ.
 - **Vuốt gõ kiểu Telex.** Vuốt `nhuw` ra **như**, `nguowif` ra **người**. Vuốt sai thì bấm xoá một lần là mất cả từ. Từ đứng trước giúp đoán từ sau.
-- **Vuốt liền cả câu.** Lướt xuống phím cách rồi lên lại là sang từ mới, không cần nhấc tay.
+- **Nhớ cách bạn viết.** Cụm từ viết 3 lần là được gợi ý, chạm một cái là viết tiếp. Từ riêng của bạn như tên, từ viết tắt cũng vuốt ra được. Chỉ lưu trong máy, tắt hoặc xoá lúc nào cũng được.
 - **Gõ Telex dễ hơn.** `dduwojc` ra **được** dù thiếu một chữ w, `bawnggggg` ra **bănggggg** chứ không vỡ dấu.
 - **Giữ phím cách để di con trỏ**, như iPhone. Thích thì chuyển sang đổi ngôn ngữ, hoặc tắt hẳn.
 - **Giữ phím phẩy để đổi ngôn ngữ**, hoặc để mở sticker.

@@ -47,9 +47,10 @@ jobs:
         run: |
           chmod +x gradlew
           for try in 1 2 3; do
-            ./gradlew :patches:buildAndroid && exit 0
+            # Bo buoc lint: no chi soi loi code, nhung phai tai thu vien test hay bi 429.
+            ./gradlew :patches:buildAndroid -x :extensions:extension:lintDebug -x :extensions:calculator:lintDebug && exit 0
             echo "Lan $try hong, thu lai"
-            sleep $((try * 20))
+            sleep $((try * 60))
           done
           exit 1
       - name: Lay file
